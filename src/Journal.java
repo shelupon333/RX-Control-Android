@@ -33,7 +33,7 @@ final class Journal {
   lines.clear();save();return !failed;
  }
  synchronized String report(){
-  return "RX Control SAFE 0.5.0 • Отчёт о работе приложения\nСвязь с автомобилем отключена. Время UTC.\nДЕМО = синтетические данные. ВВОД = введено вручную.\n"+
+  return "RX Control SAFE 0.6.0 • Отчёт о работе приложения\nСвязь с автомобилем отключена. Время UTC.\nДЕМО = синтетические данные. ВВОД = введено вручную.\n"+
     (failed?"Ошибка локального хранения. Часть событий может отсутствовать.\n":"")+String.join("\n",lines)+"\n";
  }
  void crash(Throwable error){

@@ -30,25 +30,61 @@ public class Main extends Activity {
   journal.record("ВВОД • поиск DTC "+(code.isEmpty()?"неверный формат":code+(Guide.codes.containsKey(code)?" найден":" нет в базе")));
   message("Справочник ошибок",Guide.explain(code));
  }
- void input(boolean dtc){
+ String pending;
+ @Override protected void onSaveInstanceState(Bundle out){
+  super.onSaveInstanceState(out);
+  if(pending!=null)out.putString("pending",pending);
+ }
+ void scanInput(){
   EditText field=new EditText(this);
-  field.setHint(dtc?"P0171":"41 0C 0B 98");
-  field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-  AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(dtc?"Код ошибки":"Ответ сканера")
-    .setMessage(dtc?"Введите один код. Приложение не опрашивает автомобиль.":"Вставьте одну строку без заголовка. Поддерживаются десять параметров панели. Пример 41 0C 0B 98.")
-    .setView(field).setNegativeButton("Отмена",null).setPositiveButton("Разобрать",(d,w)->{
-     String text=field.getText().toString();
-     if(dtc){lookup(text);return;}
-     try{
-      String result=Guide.frame(text);
-      journal.record("ВВОД • "+text.trim()+" → "+result);
-      message("Введено вручную",result);
-     }catch(IllegalArgumentException ex){
-      journal.record("ВВОД • ответ отклонён, длина "+text.length());
-      message("Ответ не распознан","Проверьте PID и количество байтов. Нужна одна строка, например 41 05 80.");
+  field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+  field.setMinLines(3);field.setMaxLines(6);
+  field.setHint("41 0C 0B 98\n43 01 71 03 06 00 00");
+  new AlertDialog.Builder(this).setTitle("Ответы OBD")
+   .setMessage("По одному ответу на строку без заголовков. Поддерживаются 10 параметров (41) и три пары байтов кодов (43) без счётчика. Не используйте записи CAN. TXT до 64 КиБ, UTF-8.")
+   .setView(field).setPositiveButton("Разобрать",(d,w)->{
+    String text=field.getText().toString();
+    analyze(text,null,false);
+   }).setNeutralButton("Открыть TXT",(d,w)->{
+    try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain"),52);}
+    catch(RuntimeException e){message("Файл недоступен","Вставьте строки в поле вручную.");}
+   }).setNegativeButton("Отмена",null).show();
+ }
+ void analyze(String text,android.net.Uri uri,boolean sample){
+  String source=sample?"ДЕМО • учебная запись":uri==null?"ВВОД • вставленный текст":"ИМПОРТ • TXT";
+  new Thread(()->{
+   String report;
+   try{
+    Scan scan;
+    if(uri!=null){
+     try(java.io.InputStream stream=getContentResolver().openInputStream(uri)){
+      scan=Scan.parse(Scan.read(stream));
      }
-    });
-  if(dtc)dialog.setNeutralButton("Все коды",(d,w)->{
+    }else scan=Scan.parse(text);
+    report=scan.report(source);
+    journal.record(source+" • "+scan.summary());
+   }catch(Exception e){
+    journal.record(source+" • ошибка чтения "+e.getClass().getSimpleName());
+    runOnUiThread(()->{
+     if(!isFinishing()&&!isDestroyed())message("Не удалось разобрать запись","Проверьте доступ к файлу, кодировку UTF-8 и размер до 64 КиБ. Допускается до 64 разных кодов.");
+    });return;
+   }
+   runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())preview("Отчёт по записи",report);});
+  }).start();
+ }
+ void preview(String title,String report){
+  new AlertDialog.Builder(this).setTitle(title).setMessage(report)
+    .setPositiveButton("Сохранить TXT",(a,b)->export(false,report))
+    .setNeutralButton("Поделиться",(a,b)->export(true,report)).setNegativeButton("Закрыть",null).show();
+ }
+ void input(){
+  EditText field=new EditText(this);
+  field.setHint("P0171");
+  field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+  AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Код ошибки")
+    .setMessage("Введите один код. Приложение не опрашивает автомобиль.")
+    .setView(field).setNegativeButton("Отмена",null).setPositiveButton("Разобрать",(d,w)->lookup(field.getText().toString()));
+  dialog.setNeutralButton("Все коды",(d,w)->{
    String[] codes=Guide.codes.keySet().toArray(new String[0]);
    String[] titles=new String[codes.length];
    for(int i=0;i<codes.length;i++)titles[i]=codes[i]+" · "+Guide.codes.get(codes[i]).split("\n")[0];
@@ -59,31 +95,37 @@ public class Main extends Activity {
  void logs(){
   new AlertDialog.Builder(this).setTitle("Журнал приложения")
    .setMessage("Последние 100 событий хранятся на телефоне. В отчёт входят версия Android, выбранный профиль, действия, разобранные данные и сведения о сбоях. Перед отправкой просмотрите текст.")
-   .setPositiveButton("Просмотр",(d,w)->new AlertDialog.Builder(this).setTitle("Отчёт")
-     .setMessage(journal.report()).setPositiveButton("Сохранить TXT",(a,b)->export(false))
-     .setNeutralButton("Поделиться",(a,b)->export(true)).setNegativeButton("Назад",null).show())
+   .setPositiveButton("Просмотр",(d,w)->preview("Журнал",journal.report()))
    .setNeutralButton("Очистить",(d,w)->new AlertDialog.Builder(this).setTitle("Очистить историю на телефоне?")
     .setMessage("Сохранённые отдельно файлы останутся.").setNegativeButton("Отмена",null)
     .setPositiveButton("Очистить",(a,b)->message("Журнал",journal.clear()?"История очищена":"Ошибка записи")).show())
    .setNegativeButton("Закрыть",null).show();
  }
- void export(boolean share){
+ void export(boolean share,String report){
   try{
    if(share){
-    Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,journal.report());
-    startActivity(Intent.createChooser(send,"Поделиться журналом"));
+    Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,report);
+    startActivity(Intent.createChooser(send,"Поделиться отчётом"));
    }else{
     Intent create=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
      .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"RX-Control-"+System.currentTimeMillis()+".txt");
-    startActivityForResult(create,51);
+    pending=report;startActivityForResult(create,51);
    }
-  }catch(RuntimeException e){journal.record("Ошибка выбора приложения "+e.getClass().getSimpleName());message("Не удалось открыть меню","Попробуйте другой способ экспорта.");}
+  }catch(RuntimeException e){pending=null;journal.record("Ошибка выбора приложения "+e.getClass().getSimpleName());message("Не удалось открыть меню","Попробуйте другой способ экспорта.");}
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);
-  if(request!=51||result!=RESULT_OK)return;
+  if(request==52){
+   if(result==RESULT_OK&&data!=null&&data.getData()!=null)analyze(null,data.getData(),false);
+   return;
+  }
+  if(request!=51)return;
+  final String report=pending;
+  pending=null;
+  if(result!=RESULT_OK)return;
+  if(report==null){message("Отчёт недоступен","Повторите разбор и сохранение.");return;}
   if(data==null||data.getData()==null){message("Файл не выбран","Повторите сохранение.");return;}
-  final String report=journal.report();
+
   new Thread(()->{
    try(java.io.OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
     if(out==null)throw new java.io.IOException();
@@ -93,7 +135,7 @@ public class Main extends Activity {
     runOnUiThread(()->Toast.makeText(this,"Ошибка записи. Выберите другую папку.",Toast.LENGTH_LONG).show());return;
    }
    journal.record("TXT сохранён");
-   runOnUiThread(()->Toast.makeText(this,"Журнал сохранён",Toast.LENGTH_SHORT).show());
+   runOnUiThread(()->Toast.makeText(this,"Файл сохранён",Toast.LENGTH_SHORT).show());
   }).start();
  }
  LinearLayout root;
@@ -104,8 +146,8 @@ public class Main extends Activity {
  void add(View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(12);root.addView(v,p);}
  Spinner select(String[] values){Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);s.setMinimumHeight(dp(48));return s;}
  @Override public void onCreate(Bundle b){super.onCreate(b);
-  setup(getFilesDir());
-  journal.record("Запуск 0.5.0 • Android API "+android.os.Build.VERSION.SDK_INT+" • "+getResources().getDisplayMetrics().widthPixels+"×"+getResources().getDisplayMetrics().heightPixels);
+  setup(getFilesDir());if(b!=null)pending=b.getString("pending");
+  journal.record("Запуск 0.6.0 • Android API "+android.os.Build.VERSION.SDK_INT+" • "+getResources().getDisplayMetrics().widthPixels+"×"+getResources().getDisplayMetrics().heightPixels);
   getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);show();}
  void show(){
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
@@ -116,11 +158,12 @@ public class Main extends Activity {
   });scroll.setBackgroundColor(BG);
   root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(20),dp(20),dp(20),dp(20));scroll.addView(root);setContentView(scroll);
   TextView title=label("RX CONTROL",30,ACCENT);title.setTypeface(null,Typeface.BOLD);add(title);
-  add(label("LEXUS RX 300   /   XU10     •     0.5.0",14,MUTED));
+  add(label("LEXUS RX 300   /   XU10     •     0.6.0",14,MUTED));
   add(label("ДЕМО • Автомобиль не подключён",16,ACCENT));
   add(label("Инструменты без подключения",18,FG));
-  action("Расшифровать код  ·  "+Guide.codes.size()+" в базе",()->input(true));
-  action("Разобрать ответ сканера",()->input(false));
+  action("Расшифровать код  ·  "+Guide.codes.size()+" в базе",this::input);
+  action("Разобрать запись  ·  TXT или текст",this::scanInput);
+  action("Открыть учебный пример",()->analyze(Scan.SAMPLE,null,true));
   action("Журнал  ·  сохранить или отправить",this::logs);
   add(label("Профиль автомобиля (со слов владельца)",18,FG));
   year=select(new String[]{"Год не выбран","1998","1999","2000","2001","2002","2003"});add(year);
