@@ -6,3 +6,5 @@ java -cp build/tests garage.lexcontrol.reader.DecoderTest
 java -cp build/tests garage.lexcontrol.reader.SessionTest
 java -cp build/tests garage.lexcontrol.reader.GuideTest
 java -cp build/tests garage.lexcontrol.reader.ScanTest
+java -m jdk.compiler/com.sun.tools.javac.Main -encoding UTF-8 -d build/tests probe/Probe.java probe/ProbeTest.java
+java -cp build/tests garage.lexcontrol.probe.ProbeTest
