@@ -2,10 +2,9 @@ package garage.lexcontrol.reader;
 import java.util.Locale;
 final class PidDecoder {
  static byte[] payload(String raw,int pid,int length) {
-  if(raw==null || length<1 || length>4 || pid<0 || pid>255) throw new IllegalArgumentException("Invalid input");
-  String line=raw.trim().toUpperCase(Locale.ROOT);
-  if(!line.matches("[0-9A-F ]+")) throw new IllegalArgumentException("Malformed or multiple responses");
-  String hex=line.replace(" ","");
+  if(raw==null || raw.length()>64 || length<1 || length>4 || pid<0 || pid>255) throw new IllegalArgumentException("Invalid input");
+  if(!raw.matches(" *([0-9A-Fa-f]{2} *)+")) throw new IllegalArgumentException("Invalid byte sequence");
+  String hex=raw.replace(" ","").toUpperCase(Locale.ROOT);
   String prefix=String.format(Locale.ROOT,"41%02X",pid);
   if(!hex.startsWith(prefix)||hex.length()!=4+length*2) throw new IllegalArgumentException("Unexpected response");
   byte[] result=new byte[length];
