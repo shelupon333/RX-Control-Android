@@ -5,7 +5,7 @@ rm -rf build/classes build/dex
 mkdir -p build/classes build/dex
 "$T/aapt2" compile --dir res -o build/res.zip
 "$T/aapt2" link -I "$A" --manifest AndroidManifest.xml -o build/base.apk build/res.zip
-java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath "$T/core-lambda-stubs.jar:$A" -d build/classes src/Main.java src/Demo.java src/VehicleProfile.java src/PidDecoder.java
+java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath "$T/core-lambda-stubs.jar:$A" -d build/classes src/Main.java src/Demo.java src/Guide.java src/Journal.java src/VehicleProfile.java src/PidDecoder.java
 "$T/d8" --min-api 26 --lib "$A" --output build/dex build/classes/garage/lexcontrol/reader/*.class
 zip -qj build/base.apk build/dex/classes.dex
 "$T/zipalign" -f 4 build/base.apk build/aligned.apk
