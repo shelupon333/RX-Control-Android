@@ -17,6 +17,7 @@ final class Probe {
   private final Runnable disconnect;
   private TimerTask phase;
   private volatile String reason;
+  private final long totalDeadline=System.nanoTime()+12000000000L;
   private long deadline;
   private boolean closed;
   Guard(Runnable disconnect){
@@ -32,6 +33,7 @@ final class Probe {
    timer.schedule(phase,ms);
   }
   synchronized void check()throws Stop{
+   if(System.nanoTime()-totalDeadline>=0)abort("Общий лимит времени");
    if(phase!=null&&System.nanoTime()-deadline>=0)abort("Таймаут связи");
    if(reason!=null||closed)throw new Stop(reason==null?"Сеанс закрыт":reason);
   }
@@ -51,6 +53,7 @@ final class Probe {
  interface Pause{void waitGap()throws InterruptedException;}
  static void run(InputStream in,OutputStream out,Guard guard,Consumer<String> log,Pause pause)throws IOException,InterruptedException{
   try{
+   log.accept("Запрос версии • ATI");
    String id=exchange(in,out,guard,true);
    if(!id.matches("ELM327 +[vV]?[0-9]{1,2}\\.[0-9]{1,2}[a-zA-Z]?"))
     throw new Stop("Версия не распознана");
@@ -59,13 +62,15 @@ final class Probe {
    for(int i=1;i<=3;i++){
     guard.check();
     if(i>1)pause.waitGap();
+    log.accept("Запрос напряжения "+i+" / 3");
     String volts=exchange(in,out,guard,false);
     if(!volts.matches("[0-9]{1,2}\\.[0-9]{1,2}V"))throw new Stop("Ошибка формата напряжения");
     int v=new java.math.BigDecimal(volts.substring(0,volts.length()-1)).movePointRight(2).intValueExact();
     log.accept("Замер "+i+" / 3  •  "+volts);
+    min=Math.min(min,v);max=Math.max(max,v);
+    if(i>1)log.accept(String.format(java.util.Locale.ROOT,"Разброс • %d,%02d В",(max-min)/100,(max-min)%100));
     if(v<LOW)throw new Stop("Показание ниже 12,0 В");
     if(v>HIGH)throw new Stop("Показание выше 13,5 В");
-    min=Math.min(min,v);max=Math.max(max,v);
     if(max-min>=SPAN)throw new Stop("Разброс показаний от 0,30 В");
    }
    guard.check();

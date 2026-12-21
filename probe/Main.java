@@ -17,6 +17,49 @@ public class Main extends Activity {
  TextView status;
  String pending;
  Attempt active;
+ History history;
+ android.content.SharedPreferences prefs;
+ Button archive,simulate;
+ void persist(){
+  prefs.edit().putString("runs",history.encode()).apply();
+ }
+ void record(String msg){
+  history.add(msg);
+  persist();
+  status.setText(history.current());
+ }
+ void showArchive(){
+  if(active!=null)return;
+  if(history.count()==0){toast("Сохранённых тестов пока нет");return;}
+  new AlertDialog.Builder(this).setTitle("История • "+history.count()+" из 10")
+   .setItems(history.titles(),(dialog,index)->{
+    String snapshot=history.get(index);
+    new AlertDialog.Builder(this).setTitle("Отчёт").setMessage(snapshot)
+     .setPositiveButton("Сохранить TXT",(d,w)->exportReport(snapshot))
+     .setNegativeButton("Закрыть",null).show();
+   }).setNeutralButton("Очистить",(a,b)->new AlertDialog.Builder(this)
+    .setTitle("Удалить историю тестов?").setMessage("Отдельно сохранённые TXT останутся.")
+    .setPositiveButton("Удалить",(d,w)->{
+     history.clear();persist();status.setText("История очищена");save.setEnabled(false);
+    }).setNegativeButton("Отмена",null).show())
+   .setNegativeButton("Закрыть",null).show();
+ }
+ void scenarios(){
+  if(active!=null)return;
+  Simulation[] choices=Simulation.values();
+  String[] names=new String[choices.length];
+  for(int i=0;i<names.length;i++)names[i]=choices[i].title;
+  new AlertDialog.Builder(this).setTitle("Демо без Bluetooth")
+   .setItems(names,(d,i)->{
+    if(active!=null)return;
+    history.begin("ДЕМО • "+names[i],Build.VERSION.SDK_INT);
+    history.add("Имитатор • данные вымышлены, Bluetooth не используется.");
+    String result=choices[i].simulate(history::add);
+    history.finish(result);persist();
+    status.setText(history.get(0));save.setEnabled(true);
+   }).setNegativeButton("Отмена",null).show();
+ }
+
  int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
  TextView label(String t,int size,int color){
   TextView v=new TextView(this);v.setText(t);v.setTextSize(size);v.setTextColor(color);
@@ -28,6 +71,8 @@ public class Main extends Activity {
  }
  @Override public void onCreate(Bundle state){
   super.onCreate(state);
+  prefs=getSharedPreferences("private_tests",MODE_PRIVATE);
+  history=new History(prefs.getString("runs",""));persist();
   ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xff0a131d);
   if(Build.VERSION.SDK_INT>=35)scroll.setOnApplyWindowInsetsListener((v,i)->{
    android.graphics.Insets e=i.getInsets(android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout());
@@ -35,21 +80,24 @@ public class Main extends Activity {
   });
   body=new LinearLayout(this);body.setOrientation(1);int p=dp(20);body.setPadding(p,p,p,p);
   scroll.addView(body);setContentView(scroll);
-  label("RX CONTROL    /    0.7.1",15,CYAN);
+  label("RX CONTROL    /    0.7.2",15,CYAN);
   label("Проверка адаптера",26,WHITE);
   label("RX 300  ·  1999  ·  Канада\nПрофиль со слов владельца",15,CYAN);
   label("Bluetooth Classic  /  ELM327\nВерсия и три замера. Запросов к ЭБУ нет.\nЛимиты теста при выключенном моторе — 12,0–13,5 В, разброс менее 0,30 В.",16,WHITE);
   choose=button("Выбрать сопряжённый адаптер",this::devices);
   stop=button("СТОП",()->finishTest(active,"Остановлено вручную"));stop.setEnabled(false);
-  status=label("Ожидание выбора",16,CYAN);
+  simulate=button("Проверить без адаптера  ·  6 сценариев",this::scenarios);
+  archive=button("История проверок  ·  последние 10",this::showArchive);
+  status=label(history.count()==0?"Ожидание выбора":history.get(0),16,CYAN);
   status.setBackgroundColor(0xff152535);status.setPadding(p,p,p,p);
-  save=button("Сохранить отчёт TXT",this::export);
+  save=button("Сохранить отчёт TXT",this::export);save.setEnabled(history.count()>0);
   label("Закройте другие OBD-приложения. Выберите только свой адаптер. При уходе с экрана тест прекращается. Повторного подключения нет.",14,WHITE);
   label("Версия со слов адаптера не подтверждает подлинность. Остановка Bluetooth не отключает питание адаптера и не защищает от перенапряжения.",14,WHITE);
-  if(state!=null){pending=state.getString("pending");status.setText(state.getString("status","Тест прерван"));}
+  if(state!=null)pending=state.getString("pending");
  }
  void devices(){
   if(active!=null)return;
+  save.setEnabled(true);
   if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(PERM)!=0){requestPermissions(new String[]{PERM},1);return;}
   try{
    BluetoothAdapter bt=getSystemService(BluetoothManager.class).getAdapter();
@@ -81,7 +129,12 @@ public class Main extends Activity {
   final Runnable timeout=()->finishTest(this,"Время вышло. Тест остановлен.");
   Attempt(BluetoothDevice d){device=d;}
   void close(){BluetoothSocket s=socket;if(s!=null)try{s.close();}catch(Exception ignored){}}
-  void note(String msg){ui.post(()->{if(active==this)status.append("\n"+msg);});}
+  final long started=SystemClock.elapsedRealtime();
+  String timed(String msg){return "+"+(SystemClock.elapsedRealtime()-started)+" мс • "+msg;}
+  void note(String msg){
+   String event=timed(msg);
+   ui.post(()->{if(active==this)record(event);});
+  }
   public void run(){
    String result="Не удалось подключиться по Bluetooth Classic (SPP).";
    try{
@@ -105,21 +158,29 @@ public class Main extends Activity {
  void start(BluetoothDevice d){
   if(active!=null||isFinishing()||isDestroyed())return;
   active=new Attempt(d);stop.setEnabled(true);save.setEnabled(false);choose.setEnabled(false);
-  status.setText(java.time.Instant.now()+"\nПодключение по SPP…");
+  archive.setEnabled(false);simulate.setEnabled(false);
+  history.begin("АДАПТЕР • Bluetooth Classic",Build.VERSION.SDK_INT);
+  record("Подключение по SPP…");
   ui.postDelayed(active.timeout,12000);new Thread(active).start();
  }
  void finishTest(Attempt a,String msg){
   if(a==null||active!=a)return;
   a.guard.abort(msg);active=null;ui.removeCallbacks(a.timeout);a.close();
-  status.append("\n"+msg);stop.setEnabled(false);save.setEnabled(true);choose.setEnabled(true);
+  history.finish(a.timed(msg));persist();status.setText(history.get(0));
+  archive.setEnabled(true);simulate.setEnabled(true);stop.setEnabled(false);save.setEnabled(true);choose.setEnabled(true);
  }
  @Override protected void onPause(){finishTest(active,"Экран закрыт. Тест прерван.");super.onPause();}
  @Override protected void onSaveInstanceState(Bundle b){
-  b.putString("pending",pending);b.putString("status",status.getText().toString());super.onSaveInstanceState(b);
+  b.putString("pending",pending);super.onSaveInstanceState(b);
  }
  void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
  void export(){
-  pending="RX Adapter Test 0.7.1 • Android API "+Build.VERSION.SDK_INT+"\nRX 300 / 1999 / Канада (со слов владельца)\nТолько адаптер • ЭБУ не опрашивался\n"+status.getText()+"\n";
+  String text=status.getText().toString();
+  if(text.startsWith("ДЕМО")||text.startsWith("АДАПТЕР"))exportReport(text);
+  else exportReport("RX Adapter Test "+History.VERSION+" • Android API "+Build.VERSION.SDK_INT+"\n"+text);
+ }
+ void exportReport(String text){
+  pending=text+"\n";
   try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"RX-Adapter-"+System.currentTimeMillis()+".txt"),2);}
   catch(RuntimeException e){pending=null;toast("Нет приложения для сохранения файла");}
