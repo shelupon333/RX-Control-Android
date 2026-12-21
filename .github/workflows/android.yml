@@ -1,0 +1,32 @@
+name: Android SAFE demo
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Regression tests
+        run: sh test.sh
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build signed demo APK
+        run: |
+          export TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          export PLATFORM="$ANDROID_HOME/platforms/android-35/android.jar"
+          sh build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RX-Control-SAFE-demo
+          path: build/LexusControl.apk
+          if-no-files-found: error
+          retention-days: 7
