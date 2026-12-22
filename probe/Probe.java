@@ -17,12 +17,14 @@ final class Probe {
   private final Runnable disconnect;
   private TimerTask phase;
   private volatile String reason;
-  private final long totalDeadline=System.nanoTime()+12000000000L;
+  private final long totalDeadline;
   private long deadline;
   private boolean closed;
-  Guard(Runnable disconnect){
+  Guard(Runnable disconnect){this(disconnect,12000);}
+  Guard(Runnable disconnect,int limit){
+   totalDeadline=System.nanoTime()+limit*1000000L;
    this.disconnect=disconnect;
-   timer.schedule(new TimerTask(){public void run(){abort("Общий лимит времени");}},12000);
+   timer.schedule(new TimerTask(){public void run(){abort("Общий лимит времени");}},limit);
   }
   synchronized void arm(long ms)throws Stop {
    check();

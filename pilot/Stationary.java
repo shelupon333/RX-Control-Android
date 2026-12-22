@@ -1,0 +1,138 @@
+package garage.lexcontrol.probe;
+
+import java.io.*;
+import java.util.Locale;
+import java.util.function.Consumer;
+import java.nio.charset.StandardCharsets;
+
+// One session. No terminal, protocol search, retries, or arbitrary request construction.
+final class Stationary {
+ static final int LIMIT=120000;
+ private enum Cmd {
+  ATI,ATRV,ATZ,ATE0,ATL0,ATH1,ATS1,ATM0,ATTP3,ATDPN,ATSW00,ATPC,
+  PID;
+  final String wire;
+  Cmd(){wire=name();}
+
+ }
+ private final InputStream in;
+ private final OutputStream out;
+ private final Probe.Guard guard;
+ private final Consumer<String> log;
+ private final Probe.Pause gap;
+ private int low=Integer.MAX_VALUE,high=0;
+ private Stationary(InputStream in,OutputStream out,Probe.Guard guard,Consumer<String> log,Probe.Pause gap){
+  this.in=in;this.out=out;this.guard=guard;this.log=log;this.gap=gap;
+ }
+ static String run(InputStream in,OutputStream out,Probe.Guard guard,Consumer<String> log,Probe.Pause gap)throws IOException,InterruptedException{
+  try{return new Stationary(in,out,guard,log,gap).read();}
+  finally{guard.close();}
+ }
+ private String read()throws IOException,InterruptedException{
+  String id=exchange(Cmd.ATI);
+  if(!id.matches("ELM327 +[vV]?[0-9]{1,2}\\.[0-9]{1,2}[a-zA-Z]?"))throw new Probe.Stop("Неизвестный адаптер");
+  log.accept("Версия со слов адаптера • "+id);
+  voltage();pause();voltage();pause();voltage();
+  if(!exchange(Cmd.ATZ).equals(id))throw new Probe.Stop("Версия после перезапуска не совпала");
+  for(Cmd c:new Cmd[]{Cmd.ATE0,Cmd.ATL0,Cmd.ATH1,Cmd.ATS1,Cmd.ATM0,Cmd.ATTP3})ok(c);
+  protocol();
+  voltage();
+  long[] masks=new long[3];
+  masks[0]=frame(0);
+  ok(Cmd.ATSW00);
+  protocol();
+  if(masks[0]==0)throw new Probe.Stop("Пустая маска");
+  log.accept("ISO 9141-2 • получен ответ 0100");
+  for(int page=1;page<3&&(masks[page-1]&1)!=0;page++){
+   pause();voltage();masks[page]=frame(page*32);
+  }
+  if((masks[2]&1)!=0)log.accept("Есть PID выше 5F • вне данной версии");
+  java.util.Set<Integer> plan=new java.util.LinkedHashSet<>();
+  StringBuilder supported=new StringBuilder();
+  for(int pid=1;pid<96;pid++)if(pid%32!=0&&(masks[pid/32]&(1L<<(32-pid%32)))!=0){
+   supported.append(Values.fmt(" %02X",pid));
+  }
+  log.accept("Заявлены PID •"+supported);
+  for(int pid:new int[]{12,13,66,1,5,15,16,17,3,6,7,8,9})plan.add(pid);
+  for(int pid=1;pid<96;pid++)if(pid%32!=0)plan.add(pid);
+  int count=0;
+  for(int pid:plan){
+   if((masks[pid/32]&(1L<<(32-pid%32)))==0)continue;
+   pause();voltage();
+   long value=frame(pid);
+   log.accept(Values.fmt("PID %02X • ",pid)+Values.describe(pid,value));
+   count++;
+   if((pid==12||pid==13)&&value!=0)throw new Probe.Stop("Есть обороты или скорость");
+   if(pid==66&&(value<12000||value>13500))throw new Probe.Stop("Питание ЭБУ вне границ теста");
+  }
+  ok(Cmd.ATPC);
+  guard.check();
+  return "Получено параметров • "+count+". Сеанс закрыт.";
+ }
+ private void pause()throws IOException,InterruptedException{
+  guard.check();gap.waitGap();guard.check();
+ }
+ private void protocol()throws IOException{
+  if(!exchange(Cmd.ATDPN).equals("3"))throw new Probe.Stop("Нет подтверждения ISO 9141-2");
+ }
+ private void ok(Cmd c)throws IOException{
+  if(!exchange(c).equals("OK"))throw new Probe.Stop("Не подтверждена команда адаптера "+c.wire);
+ }
+ private void voltage()throws IOException{
+  String raw=exchange(Cmd.ATRV);
+  if(!raw.matches("[0-9]{1,2}\\.[0-9]{1,2}V"))throw new Probe.Stop("Недостоверный формат ATRV");
+  int value=new java.math.BigDecimal(raw.substring(0,raw.length()-1)).movePointRight(2).intValueExact();
+  low=Math.min(low,value);high=Math.max(high,value);
+  log.accept("Питание по ELM • "+raw);
+  if(value<Probe.LOW||value>Probe.HIGH||high-low>=Probe.SPAN)throw new Probe.Stop("Показания питания вне лимитов теста");
+ }
+ private long frame(int pid)throws IOException{
+  int n=Values.width(pid);
+  String raw=exchange(Cmd.PID,pid);
+  if(!raw.matches("[0-9A-Fa-f]{2}( +[0-9A-Fa-f]{2}){"+(n+5)+"}"))
+   throw new Probe.Stop("Неожиданный формат кадра "+Values.fmt("01%02X",pid));
+  String[] parts=raw.split(" +");
+  int[] b=new int[parts.length];int sum=0;
+  for(int i=0;i<b.length;i++){b[i]=Integer.parseInt(parts[i],16);if(i<b.length-1)sum+=b[i];}
+  if((sum&255)!=b[b.length-1])throw new Probe.Stop("Контрольная сумма не совпала");
+  if(b[0]!=72||b[1]!=107||b[2]!=16)throw new Probe.Stop("Неподтверждённый адрес блока");
+  if(b[3]!=65||b[4]!=pid)throw new Probe.Stop("Ответ не соответствует запросу");
+  log.accept("RX • "+raw.toUpperCase(Locale.ROOT));
+  long result=0;
+  for(int i=5;i<5+n;i++)result=result*256+b[i];
+  return result;
+ }
+ private String exchange(Cmd c)throws IOException{
+  if(c==Cmd.PID)throw new Probe.Stop("PID не задан");
+  return exchange(c,-1);
+ }
+ private String exchange(Cmd c,int pid)throws IOException{
+  if(c==Cmd.PID&&(pid<0||pid>=96))throw new Probe.Stop("Запрос запрещён");
+  String wire=c==Cmd.PID?Values.fmt("01%02X",pid):c.wire;
+  guard.arm(pid==0?10000:c==Cmd.ATZ?3500:1500);
+  if(in.available()!=0)throw new Probe.Stop("Лишние данные перед запросом");
+  log.accept("TX • "+wire);
+  guard.check();
+  out.write((wire+"\r").getBytes(StandardCharsets.US_ASCII));out.flush();
+  StringBuilder data=new StringBuilder();
+  for(int i=0;i<160;i++){
+   guard.check();
+   int b=in.read();
+   if(b=='>'){
+    guard.check();
+    if(in.available()!=0)throw new Probe.Stop("Лишний ответ");
+    String raw=data.toString().trim();
+    if(raw.startsWith(wire+"\r")||raw.startsWith(wire+"\n"))raw=raw.substring(wire.length()).trim();
+    if(pid==0)raw=raw.replaceFirst("^BUS INIT: *\\.\\.\\. *OK[\\r\\n]+","");
+    if(raw.isEmpty()||raw.contains("\r")||raw.contains("\n"))throw new Probe.Stop("Пустой или неоднозначный ответ "+wire);
+    if(raw.matches("NO DATA|UNABLE TO CONNECT|BUS ERROR|STOPPED|DATA ERROR|BUS INIT: *\\.* *ERROR|\\?"))
+     throw new Probe.Stop(wire+" • "+raw);
+    guard.done();return raw;
+   }
+   if(b<0)throw new Probe.Stop("Обрыв связи");
+   if((b<32&&b!=13&&b!=10)||b>126)throw new Probe.Stop("Повреждённые данные");
+   data.append((char)b);
+  }
+  throw new Probe.Stop("Превышена длина ответа");
+ }
+}

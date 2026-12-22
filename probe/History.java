@@ -17,10 +17,13 @@ final class History {
  }
  String encode(){return live+SEP+String.join(SEP,entries);}
  void begin(String mode,int api){
+  beginReport(mode,api,"RX Adapter Test "+VERSION,"ЭБУ не опрашивался.");
+ }
+ void beginReport(String mode,int api,String name,String detail){
   if(!live.isEmpty())throw new IllegalStateException();
   live=mode+" • "+java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
-    +"\nRX Adapter Test "+VERSION+" • Android API "+api
-    +"\nRX 300 / 1999 / Канада (со слов владельца)\nЭБУ не опрашивался.";
+    +"\n"+name+" • Android API "+api
+    +"\nRX 300 / 1999 / Канада (со слов владельца)\n"+detail;
  }
  void add(String line){
   if(live.isEmpty()||line.contains(SEP))throw new IllegalStateException();
