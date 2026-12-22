@@ -10,7 +10,7 @@ final class Stationary {
  static final int LIMIT=120000;
  private enum Cmd {
   ATI,ATRV,ATZ,ATE0,ATL0,ATH1,ATS1,ATM0,ATTP3,ATDPN,ATSW00,ATPC,
-  DTC,PID;
+  DTC,PID,FREEZE,CLEAR;
   final String wire;
   Cmd(){wire=name();}
 
@@ -21,6 +21,7 @@ final class Stationary {
  private final Consumer<String> log;
  private final Probe.Pause gap;
  private Live live;
+ private Probe.Pause gapLive;
  private final Power power=new Power();
  static final class Power {
   int low=Integer.MAX_VALUE,high=0,last=-1;
@@ -62,11 +63,47 @@ final class Stationary {
   finally{guard.close();}
  }
  static String monitor(InputStream in,OutputStream out,Probe.Guard guard,Consumer<String> log,Probe.Pause gap,Live profile)throws IOException,InterruptedException{
+  return monitor(in,out,guard,log,gap,profile,gap);
+ }
+ static String monitor(InputStream in,OutputStream out,Probe.Guard guard,Consumer<String> log,Probe.Pause gap,Live profile,Probe.Pause fast)throws IOException,InterruptedException{
   try{
    Stationary session=new Stationary(in,out,guard,log,gap);
+   session.gapLive=fast;
    session.live=java.util.Objects.requireNonNull(profile);
    return session.read(false);
   }finally{guard.close();}
+ }
+ private java.util.Set<String> authorized;
+ private boolean sentClear;
+ static String clearAfterRepair(InputStream in,OutputStream out,Probe.Guard guard,Consumer<String> log,Probe.Pause gap,java.util.Set<String> approved)throws IOException,InterruptedException{
+  try{
+   if(approved==null||approved.isEmpty())throw new Probe.Stop("Нет подтверждённых кодов");
+   Stationary s=new Stationary(in,out,guard,log,gap);
+   s.authorized=new java.util.LinkedHashSet<>(approved);
+   return s.read(true);
+  }finally{guard.close();}
+ }
+ private String clearVerified(long mask)throws IOException,InterruptedException{
+  if((mask&0x80180000L)!=0x80180000L)throw new Probe.Stop("Нет статуса, оборотов или скорости");
+  pause();voltage();int expected=(int)(frame(1)>>>24)&127;
+  if(expected!=authorized.size())throw new Probe.Stop("Число кодов изменилось");
+  pause();voltage();String reply=exchange(Cmd.DTC);
+  if(!Transmission.parse(reply,expected).equals(authorized))throw new Probe.Stop("Список кодов изменился");
+  log.accept("Сводка • Повторно проверены "+authorized);
+  for(int id:new int[]{13,12}){
+   pause();voltage();
+   if(frame(id)!=0)throw new Probe.Stop("Требуются нулевая скорость и остановленный мотор");
+  }
+  pause();voltage();
+  String ack=exchange(Cmd.CLEAR);
+  log.accept("RX • "+ack);
+  if(!ack.equalsIgnoreCase("48 6B 10 44 07"))throw new Probe.Stop("Стирание не подтверждено. Повторно прочитайте коды");
+  log.accept("Сводка • ЭБУ подтвердил команду 04. Проверяем результат");
+  pause();voltage();long status=frame(1);
+  log.accept("PID 01 • "+Values.describe(1,status));
+  int left=codes((int)(status>>>24)&127,false);
+  ok(Cmd.ATPC);guard.check();
+  return left==0&&(status&0x80000000L)==0?"Стирание подтверждено. Сохранённых кодов 0. Готовность мониторов сброшена.":"После стирания проверьте статус MIL и коды • "+left;
  }
  private String read(boolean transmission)throws IOException,InterruptedException{
   String id=exchange(Cmd.ATI);
@@ -83,6 +120,7 @@ final class Stationary {
   protocol();
   if(masks[0]==0)throw new Probe.Stop("Пустая маска");
   log.accept("ISO 9141-2 • получен ответ 0100");
+  if(authorized!=null)return clearVerified(masks[0]);
   if(live!=null)return stream(masks[0]);
   if(transmission)return readTransmission(masks[0]);
   for(int page=1;page<3&&(masks[page-1]&1)!=0;page++){
@@ -97,16 +135,18 @@ final class Stationary {
   log.accept("Заявлены PID •"+supported);
   for(int pid:new int[]{12,13,66,1,5,15,16,17,3,6,7,8,9})plan.add(pid);
   for(int pid=1;pid<96;pid++)if(pid%32!=0)plan.add(pid);
-  int count=0;
+  int count=0,stored=0;
   for(int pid:plan){
    if((masks[pid/32]&(1L<<(32-pid%32)))==0)continue;
    pause();voltage();
    long value=frame(pid);
    log.accept(Values.fmt("PID %02X • ",pid)+Values.describe(pid,value));
+   if(pid==1)stored=(int)(value>>>24)&127;
    count++;
    if((pid==12||pid==13)&&value!=0)throw new Probe.Stop("Есть обороты или скорость");
    if(pid==66&&(value<Probe.LOW*10||value>Probe.PILOT_MAX*10))throw new Probe.Stop("Питание ЭБУ вне 12,0–15,0 В");
   }
+  if(stored>0)codes(stored,false);
   ok(Cmd.ATPC);
   guard.check();
   return "Получено параметров • "+count+". Сеанс закрыт.";
@@ -117,14 +157,24 @@ final class Stationary {
   for(int pid:ids)plan.append(Values.fmt(" %02X",pid));
   log.accept(plan.toString());
   long start=System.nanoTime();
-  int count=0;
-  while(count<72&&System.nanoTime()-start<85000000000L){
+  int count=0,prior=-1;
+  if(!ids.contains(1))log.accept("Сводка • Статус Check Engine недоступен");
+  if(live==Live.AIR||live==Live.ALL)log.accept("Сводка • Давление топлива "+(ids.contains(10)?"доступно":"не заявлено")+" • MAP "+(ids.contains(11)?"доступен":"не заявлен")+" • длительность впрыска недоступна");
+  while(count<360&&System.nanoTime()-start<85000000000L){
    int pid=ids.get(count%ids.size());
-   pause();voltage();
+   guard.check();
+   if(gapLive!=null)gapLive.waitGap();else gap.waitGap();
+   guard.check();voltage();
    long v=frame(pid);
    if(pid==13&&v!=0)throw new Probe.Stop("Обнаружено движение. Только на стоянке");
    if(pid==12&&v==0)throw new Probe.Stop("Мотор остановлен");
    log.accept(Values.fmt("PID %02X • ",pid)+Values.describe(pid,v));
+   if(pid==1){
+    int now=(int)(v>>>24)&255;
+    if(prior!=now&&(prior>=0||now!=0))
+     log.accept("Событие • "+(prior<0?"Уже при первом чтении":("Изменение • было "+Values.describe(1,(long)prior<<24)))+" → "+Values.describe(1,v));
+    prior=now;
+   }
    count++;
   }
   ok(Cmd.ATPC);guard.check();
@@ -140,15 +190,50 @@ final class Stationary {
    if(pid==1)expected=(int)(v>>>24)&127;
    else if(v!=0)throw new Probe.Stop("Есть обороты или скорость");
   }
+  int count=codes(expected,true);
+  ok(Cmd.ATPC);guard.check();
+  return count==0?"В ответе 03 нет сохранённых кодов.":"Ответ 03 прочитан • кодов "+count;
+ }
+ private int codes(int expected,boolean freeze)throws IOException,InterruptedException{
   pause();voltage();
   String raw=exchange(Cmd.DTC);
   java.util.Set<String> codes=Transmission.parse(raw,expected);
   for(String row:raw.split("[\\r\\n]+"))log.accept("RX • "+row);
-  ok(Cmd.ATPC);guard.check();
   log.accept("Сводка • Сохранённые OBD-II • "+codes.size()+" всего"+(expected<0?" • без сверки 0101":""));
+  if(!codes.isEmpty())log.accept("Список DTC • "+String.join(" ",codes));
   for(String code:codes)log.accept("Сводка • "+Transmission.explain(code));
   log.accept("Сводка • Расшифровка U140F по RM785E ориентировочная. Полнота диагностики АКПП не подтверждена.");
-  return codes.isEmpty()?"В ответе 03 нет сохранённых кодов.":"Ответ 03 прочитан • см. раздел АКПП";
+  if(freeze&&!codes.isEmpty())freezeFrame(codes);
+  return codes.size();
+ }
+ private long frozen(int pid)throws IOException,InterruptedException{
+  pause();voltage();
+  String raw=exchange(Cmd.FREEZE,pid);
+  log.accept("RX • "+raw);
+  if(raw.equals("NO DATA"))return -1;
+  int n=Values.width(pid);
+  if(!raw.matches("[0-9A-Fa-f]{2}( +[0-9A-Fa-f]{2}){"+(n+6)+"}"))
+   throw new Probe.Stop("Неверная длина стоп-кадра");
+  String[] hex=raw.split(" +");
+  int[] b=new int[hex.length];int sum=0;
+  for(int i=0;i<b.length;i++){b[i]=Integer.parseInt(hex[i],16);if(i<b.length-1)sum+=b[i];}
+  if((sum&255)!=b[b.length-1]||b[0]!=72||b[1]!=107||b[2]!=16||b[3]!=66||b[4]!=pid||b[5]!=0)
+   throw new Probe.Stop("Стоп-кадр не прошёл проверку");
+  long v=0;for(int i=6;i<6+n;i++)v=v*256+b[i];
+  return v;
+ }
+ private void freezeFrame(java.util.Set<String> codes)throws IOException,InterruptedException{
+  long mask=frozen(0);
+  if(mask<=0||(mask&0x40000000L)==0){log.accept("Сводка • Стоп-кадр 0 недоступен");return;}
+  int word=(int)frozen(2);
+  if(word<=0){log.accept("Сводка • Нет сохранённого стоп-кадра 0");return;}
+  String code=Values.fmt("%c%04X","PCBU".charAt(word>>>14),word&16383);
+  log.accept("Сводка • Стоп-кадр ЭБУ №0 • "+code+(codes.contains(code)?"":" • код отсутствует в текущем списке"));
+  for(int pid:new int[]{3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,20,21,24}){
+   if((mask&(1L<<(32-pid)))==0)continue;
+   long val=frozen(pid);
+   log.accept("Сводка • Кадр 0 • "+code+Values.fmt(" • %02X • ",pid)+(val<0?"нет данных":Values.describe(pid,val)));
+  }
  }
  private void pause()throws IOException,InterruptedException{
   guard.check();gap.waitGap();guard.check();
@@ -186,13 +271,18 @@ final class Stationary {
   return result;
  }
  private String exchange(Cmd c)throws IOException{
-  if(c==Cmd.PID)throw new Probe.Stop("PID не задан");
+  if(c==Cmd.PID||c==Cmd.FREEZE)throw new Probe.Stop("PID не задан");
   return exchange(c,-1);
  }
  private String exchange(Cmd c,int pid)throws IOException{
   if(c==Cmd.PID&&(pid<0||pid>=96))throw new Probe.Stop("Запрос запрещён");
-  String wire=c==Cmd.PID?Values.fmt("01%02X",pid):c==Cmd.DTC?"03":c.wire;
-  guard.arm(pid==0?10000:c==Cmd.ATZ?3500:1500);
+  if(c==Cmd.FREEZE&&(pid<0||pid>31))throw new Probe.Stop("PID стоп-кадра запрещён");
+  if(c==Cmd.CLEAR){
+   if(authorized==null||authorized.isEmpty()||sentClear)throw new Probe.Stop("Стирание не разрешено");
+   sentClear=true;
+  }
+  String wire=c==Cmd.CLEAR?"04":c==Cmd.FREEZE?Values.fmt("02%02X00",pid):c==Cmd.PID?Values.fmt("01%02X",pid):c==Cmd.DTC?"03":c.wire;
+  guard.arm(c==Cmd.CLEAR?10000:pid==0?10000:c==Cmd.ATZ?3500:1500);
   if(in.available()!=0)throw new Probe.Stop("Лишние данные перед запросом");
   log.accept("TX • "+wire);
   guard.check();
@@ -208,6 +298,7 @@ final class Stationary {
     if(raw.startsWith(wire+"\r")||raw.startsWith(wire+"\n"))raw=raw.substring(wire.length()).trim();
     if(pid==0)raw=raw.replaceFirst("^BUS INIT: *\\.\\.\\. *OK[\\r\\n]+","");
     if(raw.isEmpty()||c!=Cmd.DTC&&(raw.contains("\r")||raw.contains("\n")))throw new Probe.Stop("Пустой или неоднозначный ответ "+wire);
+    if(c==Cmd.FREEZE&&raw.equals("NO DATA")){guard.done();return raw;}
     if(raw.matches("NO DATA|UNABLE TO CONNECT|BUS ERROR|STOPPED|DATA ERROR|BUS INIT: *\\.* *ERROR|\\?"))
      throw new Probe.Stop(wire+" • "+raw);
     guard.done();return raw;

@@ -26,6 +26,8 @@ final class Transmission {
   related.put("P1780","Выключатель положения P/N");
  }
  static String explain(String code){
+  if(code.matches("P017[1245]"))return "Двигатель • "+code+" • "+(code.endsWith("1")||code.endsWith("4")?"бедная":"богатая")+" смесь • ряд "+(code.charAt(4)<'4'?1:2)+". Сравнить коррекции обоих рядов и стоп-кадр. Код не указывает конкретную деталь.";
+  if(code.matches("P030[0-6]"))return "Двигатель • "+code+" • пропуски воспламенения • "+(code.endsWith("0")?"случайные или в нескольких цилиндрах":"цилиндр "+code.charAt(4));
   if(guide.containsKey(code))return "АКПП • "+code+" • "+guide.get(code);
   if(related.containsKey(code))return "Связанный сигнал • "+code+" • "+related.get(code)+". Сверить с руководством для своего рынка.";
   if(code.startsWith("P07")||code.startsWith("P08")||code.startsWith("P09"))

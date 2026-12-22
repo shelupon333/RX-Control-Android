@@ -27,6 +27,8 @@ final class Results {
     add(new Row(t,"ЭБУ",key,i<0?value:value.substring(i+3)));
    }else if(tag.equals("Питание по ELM")||tag.startsWith("Замер ")){
     add(new Row(t,"Адаптер","Напряжение",value));
+   }else if(tag.equals("Событие")){
+    add(new Row(t,"Событие","Обнаружено",value));
    }else if(tag.equals("Сводка")){
     add(new Row(t,"OBD-II","Коды и примечания",value));
    }else if(tag.startsWith("Версия со слов")||tag.startsWith("Заявленная версия")){
@@ -78,12 +80,27 @@ final class Results {
   if(rows.isEmpty())b.append(quoted(title)).append(";;;;Нет замеров;;;").append(quoted(end)).append("\r\n");
   return b.toString();
  }
+ static long millis(Row r){
+  try{return Long.parseLong(r.time.replaceAll("[^0-9]",""));}catch(NumberFormatException ignored){return -1;}
+ }
  String html(){
   StringBuilder b=new StringBuilder("<!doctype html><html lang=ru><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'><title>RX Control • Отчёт</title><style>"+
    "body{max-width:950px;margin:auto;padding:16px;background:#0a141e;color:#eef6fa;font:15px/1.45 system-ui}h1{font-size:24px}h2{font-size:18px;margin-top:24px}small,th{color:#83e5da}section{padding:14px;background:#152838;border-radius:12px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:9px 5px;text-align:left;border-bottom:1px solid #456;vertical-align:top;overflow-wrap:anywhere}tr:nth-child(even){background:#152838}td:first-child{width:20%}summary{cursor:pointer;padding:12px 0;color:#83e5da}@media print{body,th,small,summary{color:black}body,section,tr:nth-child(even){background:white}tr{break-inside:avoid}}</style><body>");
   b.append("<small>RX CONTROL &nbsp; / &nbsp; ВРЕМЯ UTC</small><h1>").append(esc(title)).append("</h1><p>").append(esc(meta))
     .append("</p><section>").append(esc(end)).append("</section>");
   if(rows.isEmpty())b.append("<p>Подтверждённых показаний нет.</p>");
+  int shown=0;
+  for(Row event:rows)if(event.source.equals("Событие")&&shown++<20){
+   long at=millis(event);
+   b.append("<h2>Событие • ").append(esc(event.time)).append("</h2><section>").append(esc(event.data))
+    .append("</section><p>До 10 секунд до и после обнаружения в пределах записи. Время относительно метки. Данные опрашиваются по очереди.</p><details open><summary>Показания рядом с событием</summary><table><tr><th>мс</th><th>Параметр</th><th>Значение</th></tr>");
+   for(Row r:rows)if((r.source.equals("ЭБУ")||r.key.equals("Напряжение"))&&Math.abs(millis(r)-at)<=10000){
+    long dt=millis(r)-at;
+    b.append("<tr>"+cell((dt>0?"+":"")+dt)+cell(r.key)+cell(r.data)+"</tr>");
+   }
+   b.append("</table></details>");
+  }
+  if(shown>20)b.append("<p>Показаны первые 20 событий. Полная хронология в CSV и TXT.</p>");
   b.append("<h2>Последние полученные данные</h2><table><tr><th>Источник</th><th>Параметр</th><th>Данные</th></tr>");
   for(List<Row> group:groups.values()){
    Row last=group.get(group.size()-1);

@@ -14,6 +14,7 @@ public class StationaryTest {
   String failure="";
   boolean closed,abort,box;
   Live live;
+  Set<String> consent;
   ByteArrayInputStream current=new ByteArrayInputStream(new byte[0]);
   public int available(){return current.available();}
   public int read(){return current.read();}
@@ -31,6 +32,7 @@ public class StationaryTest {
    if(q.equals("ATI")||q.equals("ATZ"))return q+"\rELM327 v1.5\r>";
    if(q.equals("ATDPN"))return "3\r>";
    if(q.equals("ATRV"))return "12.0V\r>";
+   if(q.equals("020000"))return "NO DATA>";
    if(q.matches("ATE0|ATL0|ATH1|ATS1|ATM0|ATTP3|ATSW00|ATPC"))return "OK\r>";
    check(q.matches("01[0-5][0-9A-F]"));
    int p=Integer.parseInt(q.substring(2),16);
@@ -48,7 +50,7 @@ public class StationaryTest {
     q=q.substring(0,q.length()-1);
     if(q.startsWith("01")){
      check(sent.get(sent.size()-1).equals("ATRV"));
-     if(live==null)check(!sent.contains(q));
+     if(live==null&&consent==null)check(!sent.contains(q));
     }
     sent.add(q);
     current=new ByteArrayInputStream(answer(q).getBytes(StandardCharsets.US_ASCII));
@@ -57,7 +59,8 @@ public class StationaryTest {
   void run(String last,boolean success)throws Exception{
    boolean ok=false;
    try{
-    if(live!=null)events.add(Stationary.monitor(this,writer,guard,events::add,()->{},live));
+    if(consent!=null)events.add(Stationary.clearAfterRepair(this,writer,guard,events::add,()->{},consent));
+    else if(live!=null)events.add(Stationary.monitor(this,writer,guard,events::add,()->{},live));
     else events.add(Stationary.run(this,writer,guard,events::add,()->{if(abort&&sent.contains("0100"))guard.abort("STOP");},box));
     ok=true;
    }catch(IOException expected){failure=expected.getMessage();}
@@ -82,9 +85,9 @@ public class StationaryTest {
   String second=dtc(16,0x1760,0,0);
   String zero=dtc(16,0,0,0);
   Wire mixed=box(4,first+"\r\n"+second);mixed.run("ATPC",true);
-  check(mixed.sent.equals(Arrays.asList("ATI ATRV ATRV ATRV ATZ ATE0 ATL0 ATH1 ATS1 ATM0 ATTP3 ATDPN ATRV 0100 ATSW00 ATDPN ATRV 010C ATRV 010D ATRV 0101 ATRV 03 ATPC".split(" "))));
+  check(mixed.sent.equals(Arrays.asList("ATI ATRV ATRV ATRV ATZ ATE0 ATL0 ATH1 ATS1 ATM0 ATTP3 ATDPN ATRV 0100 ATSW00 ATDPN ATRV 010C ATRV 010D ATRV 0101 ATRV 03 ATRV 020000 ATPC".split(" "))));
   check(mixed.events.stream().anyMatch(x->x.contains("АКПП • P0750")));
-  check(mixed.events.stream().anyMatch(x->x.contains("Прочий код • P0301")));
+  check(mixed.events.stream().anyMatch(x->x.contains("Двигатель • P0301")));
   check(mixed.events.stream().anyMatch(x->x.contains("P1760")));
   box(0,zero).run("ATPC",true);
   box(1,zero).run("03",false);
@@ -97,8 +100,46 @@ public class StationaryTest {
   check(Transmission.guide.size()+Transmission.related.size()==16);
   System.out.println("Transmission Mode 03, source, empty response, count and mixed frame tests passed");
  }
+ static String frozen(int p,int... data){
+  int sum=72+107+16+66+p;
+  String s=Values.fmt("48 6B 10 42 %02X 00",p);
+  for(int v:data){sum+=v;s+=Values.fmt(" %02X",v);}
+  return s+Values.fmt(" %02X>",sum&255);
+ }
+ static Wire repair(){
+  Wire w=new Wire(1,12,13){
+   String answer(String q){
+    if(sent.contains("04")&&q.equals("0101"))return frame(1,16,0)+">";
+    if(sent.contains("04")&&q.equals("03"))return dtc(16,0,0,0)+">";
+    return super.answer(q);
+   }
+  };
+  w.consent=Collections.singleton("P0171");w.inject.put("0101",Wire.frame(1,16,0x81000000L)+">");
+  w.inject.put("03",dtc(16,0x0171,0,0)+">");w.inject.put("04","48 6B 10 44 07>");return w;
+ }
+ static void testRepair()throws Exception{
+  Wire w=repair();w.run("ATPC",true);check(Collections.frequency(w.sent,"04")==1);
+  check(w.events.stream().anyMatch(x->x.contains("Стирание подтверждено")));
+  w=repair();w.consent=Collections.emptySet();
+  try{Stationary.clearAfterRepair(w,w.writer,w.guard,w.events::add,()->{},w.consent);throw new AssertionError();}
+  catch(Probe.Stop stop){check(w.sent.isEmpty());}
+  w=repair();w.consent=Collections.singleton("P0301");w.run("03",false);check(!w.sent.contains("04"));
+  w=repair();w.inject.put("04","NO DATA>");w.run("04",false);check(Collections.frequency(w.sent,"04")==1);
+  for(int id:new int[]{12,13}){
+   w=repair();String cmd=Values.fmt("01%02X",id);w.inject.put(cmd,Wire.frame(id,16,1)+">");w.run(cmd,false);check(!w.sent.contains("04"));
+  }
+  w=repair();w.advertised.remove(12);w.run("ATDPN",false);check(!w.sent.contains("04"));
+  w=repair();w.inject.put("ATRV","11.9V>");w.run("ATRV",false);check(!w.sent.contains("04"));
+  w=box(1,dtc(16,0x0171,0,0));w.inject.put("020000",frozen(0,0x42,0,0,0));
+  w.inject.put("020200",frozen(2,1,0x71));w.inject.put("020700",frozen(7,192));w.run("ATPC",true);
+  check(w.events.stream().anyMatch(x->x.contains("Кадр 0 • P0171")&&x.contains("+50.0")));
+  check(!w.sent.contains("04"));
+  w=box(1,dtc(16,0x0171,0,0));w.inject.put("020000","48 6B 10 42 00 00 42 00 00 00 00>");w.run("020000",false);
+  w=box(1,dtc(16,0x0171,0,0));w.box=false;w.run("ATPC",true);check(w.sent.contains("03")&&!w.sent.contains("04"));
+  System.out.println("Freeze frame, engine DTC and guarded single clear tests passed");
+ }
  public static void main(String[] args)throws Exception{
-  testBox();
+  testBox();testRepair();
   for(String trace:new String[]{"12.4 12.3 12.3 12.3 12.2 12.2 12.2 12.1","12.8 12.8 12.7 12.7 12.6 12.6 12.6 12.5","12.0 15.0 12.0 14.5 13.0 14.9 12.0 15.0"}){
    Wire drift=new Wire(1,12,13,5){
     int next;
