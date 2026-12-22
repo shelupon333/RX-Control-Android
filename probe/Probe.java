@@ -8,6 +8,7 @@ import java.util.TimerTask;
 
 final class Probe {
  // Test policy for a parked car with engine off. Not ECU or battery specifications.
+ static final int PILOT_MAX=1500;
  static final int LOW=1200,HIGH=1350,SPAN=30;
  static final class Stop extends IOException {
   Stop(String why){super(why);}
@@ -54,6 +55,9 @@ final class Probe {
  }
  interface Pause{void waitGap()throws InterruptedException;}
  static void run(InputStream in,OutputStream out,Guard guard,Consumer<String> log,Pause pause)throws IOException,InterruptedException{
+  run(in,out,guard,log,pause,false);
+ }
+ static void run(InputStream in,OutputStream out,Guard guard,Consumer<String> log,Pause pause,boolean pilotDemo)throws IOException,InterruptedException{
   try{
    log.accept("Запрос версии • ATI");
    String id=exchange(in,out,guard,true);
@@ -72,8 +76,8 @@ final class Probe {
     min=Math.min(min,v);max=Math.max(max,v);
     if(i>1)log.accept(String.format(java.util.Locale.ROOT,"Разброс • %d,%02d В",(max-min)/100,(max-min)%100));
     if(v<LOW)throw new Stop("Показание ниже 12,0 В");
-    if(v>HIGH)throw new Stop("Показание выше 13,5 В");
-    if(max-min>=SPAN)throw new Stop("Разброс показаний от 0,30 В");
+    if(v>(pilotDemo?PILOT_MAX:HIGH))throw new Stop(pilotDemo?"Показание выше 15,0 В":"Показание выше 13,5 В");
+    if(!pilotDemo&&max-min>=SPAN)throw new Stop("Разброс показаний от 0,30 В");
    }
    guard.check();
   }finally{guard.close();}

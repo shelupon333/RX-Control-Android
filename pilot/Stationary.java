@@ -23,17 +23,15 @@ final class Stationary {
  private Live live;
  private final Power power=new Power();
  static final class Power {
-  int low=Integer.MAX_VALUE,high=0,last=-1,previous=-1;
+  int low=Integer.MAX_VALUE,high=0,last=-1;
   static String volts(int v){return Values.fmt("%d,%02d В",v/100,v%100);}
   void add(int v){
-   previous=last;last=v;low=Math.min(low,v);high=Math.max(high,v);
+   last=v;low=Math.min(low,v);high=Math.max(high,v);
   }
   String reason(int min,int max){
    if(last<min)return "ELM • "+volts(last)+" ниже "+volts(min);
    if(last>max)return "ELM • "+volts(last)+" выше "+volts(max);
-   if(high-low<Probe.SPAN)return "";
-   return "Разброс за сеанс "+volts(high-low)+" (порог "+volts(Probe.SPAN)+"). "+
-    (Math.abs(last-previous)>=Probe.SPAN?"Порог достигнут и за один шаг":"Последний шаг "+volts(Math.abs(last-previous)));
+   return "";
   }
   String display(){
    if(last<0)return "";
@@ -107,7 +105,7 @@ final class Stationary {
    log.accept(Values.fmt("PID %02X • ",pid)+Values.describe(pid,value));
    count++;
    if((pid==12||pid==13)&&value!=0)throw new Probe.Stop("Есть обороты или скорость");
-   if(pid==66&&(value<12000||value>13500))throw new Probe.Stop("Питание ЭБУ вне границ теста");
+   if(pid==66&&(value<Probe.LOW*10||value>Probe.PILOT_MAX*10))throw new Probe.Stop("Питание ЭБУ вне 12,0–15,0 В");
   }
   ok(Cmd.ATPC);
   guard.check();
@@ -167,7 +165,7 @@ final class Stationary {
   int value=Power.parse(raw);
   power.add(value);
   log.accept("Питание по ELM • "+raw);
-  int min=live==null?Probe.LOW:1320,max=live==null?Probe.HIGH:1500;
+  int min=live==null?Probe.LOW:1320,max=Probe.PILOT_MAX;
   String reason=power.reason(min,max);
   if(!reason.isEmpty())throw new Probe.Stop(reason);
  }

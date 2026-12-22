@@ -7,6 +7,7 @@ import java.io.*;
 import java.util.function.Consumer;
 
 public final class Pilot extends Main {
+ @Override String demo(Simulation s){return s.simulate(history::add,true);}
  @Override int limit(){return Stationary.LIMIT;}
  private RadioButton engine,box;
  private boolean transmission;
@@ -77,7 +78,7 @@ public final class Pilot extends Main {
  }
 
  @Override void header(){
-  label("RX CONTROL   /   0.9.1   •   ТЕСТ",15,CYAN);
+  label("RX CONTROL   /   0.9.2   •   ТЕСТ",15,CYAN);
   label("RX 300 AWD  ·  1999  ·  Канада",19,WHITE);
   RadioGroup modes=new RadioGroup(this);
 
@@ -159,7 +160,7 @@ public final class Pilot extends Main {
   CheckBox consent=new CheckBox(this);
   consent.setText("Подтверждаю автомобиль, адаптер и условия проверки");
   AlertDialog d=new AlertDialog.Builder(this).setTitle((live.isChecked()?"Монитор • ":box.isChecked()?"Коды АКПП • ":"Двигатель • ")+name)
-    .setMessage(live.isChecked()?"RX 300 AWD 1999, Канада, 1MZ-FE. Только на открытом воздухе, машина стоит, P и стояночный тормоз. Двигатель уже работает на холостом ходу. Закройте ScanMaster. Не начинайте движение. Лимиты теста 13,2–15,0 В, разброс менее 0,30 В. Отмена при сомнениях в питании или адаптере.":"Только RX 300 AWD 1999, Канада, 1MZ-FE. Машина стоит, селектор P, стояночный тормоз включён. Зажигание ON, мотор выключен, зарядка отключена. Закройте ScanMaster. Не запускайте мотор во время опроса. Лимиты теста 12,0–13,5 В, разброс менее 0,30 В.\n\nПриложение не отключает питание адаптера. При сомнениях в его исправности отмените проверку.")
+    .setMessage(live.isChecked()?"RX 300 AWD 1999, Канада, 1MZ-FE. Только на открытом воздухе, машина стоит, P и стояночный тормоз. Двигатель уже работает на холостом ходу. Закройте ScanMaster. Не начинайте движение. Лимиты теста 13,2–15,0 В включительно. Колебания внутри диапазона не прерывают опрос. Отмена при сомнениях в питании или адаптере.":"Только RX 300 AWD 1999, Канада, 1MZ-FE. Машина стоит, селектор P, стояночный тормоз включён. Зажигание ON, мотор выключен, зарядка отключена. Закройте ScanMaster. Не запускайте мотор во время опроса. Лимиты теста 12,0–15,0 В включительно. Колебания внутри диапазона не прерывают опрос.\n\nПриложение не отключает питание адаптера. При сомнениях в его исправности отмените проверку.")
     .setView(consent).setNegativeButton("Отмена",null)
     .setPositiveButton("Читать ЭБУ",(dialog,w)->{if(consent.isChecked())start(device);}).create();
   d.show();
@@ -192,7 +193,7 @@ public final class Pilot extends Main {
    "\n\nПодробности и исходные ответы в TXT.";
  }
  @Override void beginRun(){
-  history.beginReport(runGroup!=null?"ЭБУ • монитор • "+runGroup:transmission?"ЭБУ • АКПП • OBD-II":"ЭБУ • двигатель",Build.VERSION.SDK_INT,"RX Control 0.9.1",
+  history.beginReport(runGroup!=null?"ЭБУ • монитор • "+runGroup:transmission?"ЭБУ • АКПП • OBD-II":"ЭБУ • двигатель",Build.VERSION.SDK_INT,"RX Control 0.9.2",
     "1MZ-FE AWD • со слов владельца. ISO 9141-2 • "+(runGroup!=null?"Mode 01 • холостой ход, стоянка.":transmission?"Mode 01 и 03. Только сохранённые коды.":"Mode 01. Данные без нагрузки."));
  }
  @Override String runTest(InputStream in,OutputStream out,Probe.Guard guard,Consumer<String> log)throws IOException,InterruptedException{

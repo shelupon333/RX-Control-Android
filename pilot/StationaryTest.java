@@ -99,22 +99,32 @@ public class StationaryTest {
  }
  public static void main(String[] args)throws Exception{
   testBox();
-  Wire drift=new Wire(1,12,13,5){
-   int next;
-   String[] readings={"12.4","12.3","12.3","12.3","12.2","12.2","12.2","12.1"};
-   String answer(String q){return q.equals("ATRV")?readings[next++]+"V>":super.answer(q);}
-  };
-  drift.run("ATRV",false);
-  check(drift.failure.contains("Разброс за сеанс 0,30 В")&&drift.failure.contains("шаг 0,10 В"));
-  check(drift.sent.contains("0101")&&!drift.sent.contains("0105"));
-  Stationary.Power meter=Stationary.Power.from(String.join("\n",drift.events));
-  check(meter.last==1210&&meter.low==1210&&meter.high==1240&&meter.display().contains("12,10 В"));
-  meter=new Stationary.Power();meter.add(1200);meter.add(1229);
-  check(meter.reason(1200,1350).isEmpty());
-  meter.add(1259);check(meter.reason(1200,1350).contains("за один шаг"));
-  meter.add(1199);check(meter.reason(1200,1350).contains("ниже"));
-  meter.add(1351);check(meter.reason(1200,1350).contains("выше"));
-  System.out.println("Power drift, step, range and display passed");
+  for(String trace:new String[]{"12.4 12.3 12.3 12.3 12.2 12.2 12.2 12.1","12.8 12.8 12.7 12.7 12.6 12.6 12.6 12.5","12.0 15.0 12.0 14.5 13.0 14.9 12.0 15.0"}){
+   Wire drift=new Wire(1,12,13,5){
+    int next;
+    String[] readings=trace.split(" ");
+    String answer(String q){return q.equals("ATRV")?readings[next++]+"V>":super.answer(q);}
+   };
+   drift.run("ATPC",true);
+   check(drift.sent.contains("0105"));
+   Stationary.Power meter=Stationary.Power.from(String.join("\n",drift.events));
+   check(meter.display().contains(trace.startsWith("12.0")?"3,00 В":"0,30 В"));
+  }
+  for(String bad:new String[]{"11.99V>","15.01V>","15V>","NO DATA>"}){
+   Wire w=new Wire(5);w.inject.put("ATRV",bad);w.run("ATRV",false);
+   check(!w.sent.contains("0100"));
+  }
+  Wire upper=box(0,dtc(16,0,0,0));upper.inject.put("ATRV","15.00V>");upper.run("ATPC",true);
+  Wire over=box(0,dtc(16,0,0,0));over.inject.put("ATRV","15.01V>");over.run("ATRV",false);
+  for(int mv:new int[]{11999,12000,15000,15001}){
+   Wire ecu=new Wire(32,64,66,5);
+   ecu.inject.put("0142",Wire.frame(66,16,mv)+">");
+   boolean ok=mv>=12000&&mv<=15000;
+   ecu.run(ok?"ATPC":"0142",ok);
+  }
+  check(Simulation.SWING.simulate(x->{},true).contains("три замера"));
+  check(Simulation.HIGH.simulate(x->{},true).contains("выше"));
+  System.out.println("Both voltage traces, swings, adapter and ECU limits passed");
   Wire full=new Wire();
   for(int p=1;p<96;p++)full.advertised.add(p);
   full.run("ATPC",true);
@@ -130,7 +140,7 @@ public class StationaryTest {
    Wire w=new Wire(5);w.inject.put("0100",raw);w.run("0100",false);
   }
   for(String q:new String[]{"ATTP3","ATDPN","ATRV","ATI","ATH1","ATZ","ATSW00"}){
-   Wire w=new Wire(5);w.inject.put(q,q.equals("ATRV")?"14.5V>":q.equals("ATDPN")?"A3>":"?>");w.run(q,false);
+   Wire w=new Wire(5);w.inject.put(q,q.equals("ATRV")?"15.1V>":q.equals("ATDPN")?"A3>":"?>");w.run(q,false);
   }
   for(int p:new int[]{12,13,66}){
    Wire w=p==66?new Wire(32,64,66,5):new Wire(p,5);String q=Values.fmt("01%02X",p);

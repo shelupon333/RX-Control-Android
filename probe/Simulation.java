@@ -8,8 +8,8 @@ import java.nio.charset.StandardCharsets;
 enum Simulation {
  NORMAL("Три стабильных замера","12.60V>","12.61V>","12.59V>"),
  LOW("Низкое показание","11.8V>"),
- HIGH("Высокое показание","12.6V>","15.0V>"),
- SWING("Разброс 0,30 В","12.6V>","12.9V>"),
+ HIGH("Высокое показание","12.6V>","15.1V>"),
+ SWING("Разброс 0,30 В","12.6V>","12.9V>","12.7V>"),
  DROP("Обрыв на втором замере","12.6V>","12."),
  GARBAGE("Два ответа подряд","12.6V>12.7V>");
  final String title;
@@ -17,6 +17,9 @@ enum Simulation {
  Simulation(String title,String... values){this.title=title;readings=values;}
  public String toString(){return title;}
  String simulate(Consumer<String> log){
+  return simulate(log,false);
+ }
+ String simulate(Consumer<String> log,boolean pilot){
   class Wire extends InputStream{
    ByteArrayInputStream data=new ByteArrayInputStream(new byte[0]);
    public int available(){return data.available();}
@@ -36,7 +39,7 @@ enum Simulation {
    }
   };
   try{
-   Probe.run(wire,sink,new Probe.Guard(()->{}),log,()->{});
+   Probe.run(wire,sink,new Probe.Guard(()->{}),log,()->{},pilot);
    return "ДЕМО • три замера в пределах теста";
   }catch(Probe.Stop stop){return "ДЕМО • СТОП • "+stop.getMessage();}
   catch(InterruptedException e){Thread.currentThread().interrupt();return "ДЕМО • прервано";}

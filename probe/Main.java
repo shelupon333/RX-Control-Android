@@ -45,6 +45,7 @@ public class Main extends Activity {
     }).setNegativeButton("Отмена",null).show())
    .setNegativeButton("Закрыть",null).show();
  }
+ String demo(Simulation s){return s.simulate(history::add);}
  void scenarios(){
   if(active!=null)return;
   Simulation[] choices=Simulation.values();
@@ -55,7 +56,7 @@ public class Main extends Activity {
     if(active!=null)return;
     history.begin("ДЕМО • "+names[i],Build.VERSION.SDK_INT);
     history.add("Имитатор • данные вымышлены, Bluetooth не используется.");
-    String result=choices[i].simulate(history::add);
+    String result=demo(choices[i]);
     history.finish(result);persist();
     status.setText(summary(history.get(0)));save.setEnabled(true);
    }).setNegativeButton("Отмена",null).show();

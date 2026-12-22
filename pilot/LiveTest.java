@@ -29,6 +29,15 @@ public class LiveTest {
   Wire dead=rig(Live.MIX,12,13,6);dead.inject.put("010C",Wire.frame(12,16,0)+">");dead.run("010C",false);
   Wire low=rig(Live.WARM,13,12,5);low.inject.put("ATRV","12.0V>");low.run("ATRV",false);
   Wire high=rig(Live.WARM,13,12,5);high.inject.put("ATRV","15.1V>");high.run("ATRV",false);
+  Wire swings=new Wire(12,13,4){
+   int sample;
+   String answer(String q){return q.equals("ATRV")?(sample++%2==0?"13.20V>":"15.00V>"):super.answer(q);}
+  };
+  swings.live=Live.LOAD;swings.inject.put("010C",Wire.frame(12,16,3000)+">");
+  swings.run("ATPC",true);
+  for(String v:new String[]{"13.19V>","15.01V>"}){
+   Wire limit=rig(Live.LOAD,12,13,4);limit.inject.put("ATRV",v);limit.run("ATRV",false);
+  }
   Wire bad=rig(Live.MIX,12,13,6);bad.inject.put("0106","NO DATA>");bad.run("0106",false);
   Live.Panel panel=new Live.Panel();
   panel.accept("+2100 мс • PID 0C • Обороты • 742.00 об/мин");
