@@ -9,5 +9,5 @@ java -cp build/tests garage.lexcontrol.reader.ScanTest
 java -m jdk.compiler/com.sun.tools.javac.Main -encoding UTF-8 -d build/tests probe/Probe.java probe/History.java probe/Simulation.java probe/ProbeTest.java probe/HistoryTest.java
 java -cp build/tests garage.lexcontrol.probe.ProbeTest
 java -cp build/tests garage.lexcontrol.probe.HistoryTest
-java -m jdk.compiler/com.sun.tools.javac.Main -encoding UTF-8 -cp build/tests -d build/tests pilot/Stationary.java pilot/Values.java pilot/StationaryTest.java
+java -m jdk.compiler/com.sun.tools.javac.Main -encoding UTF-8 -cp build/tests -d build/tests pilot/Stationary.java pilot/Transmission.java pilot/Values.java pilot/StationaryTest.java
 java -cp build/tests garage.lexcontrol.probe.StationaryTest

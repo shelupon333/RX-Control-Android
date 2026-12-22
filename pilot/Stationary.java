@@ -10,7 +10,7 @@ final class Stationary {
  static final int LIMIT=120000;
  private enum Cmd {
   ATI,ATRV,ATZ,ATE0,ATL0,ATH1,ATS1,ATM0,ATTP3,ATDPN,ATSW00,ATPC,
-  PID;
+  DTC,PID;
   final String wire;
   Cmd(){wire=name();}
 
@@ -25,10 +25,13 @@ final class Stationary {
   this.in=in;this.out=out;this.guard=guard;this.log=log;this.gap=gap;
  }
  static String run(InputStream in,OutputStream out,Probe.Guard guard,Consumer<String> log,Probe.Pause gap)throws IOException,InterruptedException{
-  try{return new Stationary(in,out,guard,log,gap).read();}
+  return run(in,out,guard,log,gap,false);
+ }
+ static String run(InputStream in,OutputStream out,Probe.Guard guard,Consumer<String> log,Probe.Pause gap,boolean transmission)throws IOException,InterruptedException{
+  try{return new Stationary(in,out,guard,log,gap).read(transmission);}
   finally{guard.close();}
  }
- private String read()throws IOException,InterruptedException{
+ private String read(boolean transmission)throws IOException,InterruptedException{
   String id=exchange(Cmd.ATI);
   if(!id.matches("ELM327 +[vV]?[0-9]{1,2}\\.[0-9]{1,2}[a-zA-Z]?"))throw new Probe.Stop("Неизвестный адаптер");
   log.accept("Версия со слов адаптера • "+id);
@@ -43,6 +46,7 @@ final class Stationary {
   protocol();
   if(masks[0]==0)throw new Probe.Stop("Пустая маска");
   log.accept("ISO 9141-2 • получен ответ 0100");
+  if(transmission)return readTransmission(masks[0]);
   for(int page=1;page<3&&(masks[page-1]&1)!=0;page++){
    pause();voltage();masks[page]=frame(page*32);
   }
@@ -68,6 +72,26 @@ final class Stationary {
   ok(Cmd.ATPC);
   guard.check();
   return "Получено параметров • "+count+". Сеанс закрыт.";
+ }
+ private String readTransmission(long mask)throws IOException,InterruptedException{
+  int expected=-1;
+  for(int pid:new int[]{12,13,1}){
+   if((mask&(1L<<(32-pid)))==0)continue;
+   pause();voltage();
+   long v=frame(pid);
+   log.accept(Values.fmt("PID %02X • ",pid)+Values.describe(pid,v));
+   if(pid==1)expected=(int)(v>>>24)&127;
+   else if(v!=0)throw new Probe.Stop("Есть обороты или скорость");
+  }
+  pause();voltage();
+  String raw=exchange(Cmd.DTC);
+  java.util.Set<String> codes=Transmission.parse(raw,expected);
+  for(String row:raw.split("[\\r\\n]+"))log.accept("RX • "+row);
+  ok(Cmd.ATPC);guard.check();
+  log.accept("Сводка • Сохранённые OBD-II • "+codes.size()+" всего"+(expected<0?" • без сверки 0101":""));
+  for(String code:codes)log.accept("Сводка • "+Transmission.explain(code));
+  log.accept("Сводка • Расшифровка U140F по RM785E ориентировочная. Полнота диагностики АКПП не подтверждена.");
+  return codes.isEmpty()?"В ответе 03 нет сохранённых кодов.":"Ответ 03 прочитан • см. раздел АКПП";
  }
  private void pause()throws IOException,InterruptedException{
   guard.check();gap.waitGap();guard.check();
@@ -108,14 +132,14 @@ final class Stationary {
  }
  private String exchange(Cmd c,int pid)throws IOException{
   if(c==Cmd.PID&&(pid<0||pid>=96))throw new Probe.Stop("Запрос запрещён");
-  String wire=c==Cmd.PID?Values.fmt("01%02X",pid):c.wire;
+  String wire=c==Cmd.PID?Values.fmt("01%02X",pid):c==Cmd.DTC?"03":c.wire;
   guard.arm(pid==0?10000:c==Cmd.ATZ?3500:1500);
   if(in.available()!=0)throw new Probe.Stop("Лишние данные перед запросом");
   log.accept("TX • "+wire);
   guard.check();
   out.write((wire+"\r").getBytes(StandardCharsets.US_ASCII));out.flush();
   StringBuilder data=new StringBuilder();
-  for(int i=0;i<160;i++){
+  for(int i=0;i<(c==Cmd.DTC?2048:160);i++){
    guard.check();
    int b=in.read();
    if(b=='>'){
@@ -124,7 +148,7 @@ final class Stationary {
     String raw=data.toString().trim();
     if(raw.startsWith(wire+"\r")||raw.startsWith(wire+"\n"))raw=raw.substring(wire.length()).trim();
     if(pid==0)raw=raw.replaceFirst("^BUS INIT: *\\.\\.\\. *OK[\\r\\n]+","");
-    if(raw.isEmpty()||raw.contains("\r")||raw.contains("\n"))throw new Probe.Stop("Пустой или неоднозначный ответ "+wire);
+    if(raw.isEmpty()||c!=Cmd.DTC&&(raw.contains("\r")||raw.contains("\n")))throw new Probe.Stop("Пустой или неоднозначный ответ "+wire);
     if(raw.matches("NO DATA|UNABLE TO CONNECT|BUS ERROR|STOPPED|DATA ERROR|BUS INIT: *\\.* *ERROR|\\?"))
      throw new Probe.Stop(wire+" • "+raw);
     guard.done();return raw;

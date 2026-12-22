@@ -11,7 +11,7 @@ public class StationaryTest {
   final Map<String,String> inject=new HashMap<>();
   final Set<Integer> advertised=new TreeSet<>();
   final Probe.Guard guard=new Probe.Guard(()->closed=true,Stationary.LIMIT);
-  boolean closed,abort;
+  boolean closed,abort,box;
   ByteArrayInputStream current=new ByteArrayInputStream(new byte[0]);
   public int available(){return current.available();}
   public int read(){return current.read();}
@@ -55,13 +55,47 @@ public class StationaryTest {
   void run(String last,boolean success)throws Exception{
    boolean ok=false;
    try{
-    events.add(Stationary.run(this,writer,guard,events::add,()->{if(abort&&sent.contains("0100"))guard.abort("STOP");}));
+    events.add(Stationary.run(this,writer,guard,events::add,()->{if(abort&&sent.contains("0100"))guard.abort("STOP");},box));
     ok=true;
    }catch(IOException expected){}
    if(!closed||ok!=success||!sent.get(sent.size()-1).equals(last))throw new AssertionError(sent+" "+events);
   }
  }
+ static String dtc(int source,int x,int y,int z){
+  int sum=72+107+source+67;
+  String s=Values.fmt("48 6B %02X 43",source);
+  for(int v:new int[]{x,y,z}){
+   sum+=(v>>>8)+(v&255);s+=Values.fmt(" %02X %02X",v>>>8,v&255);
+  }
+  return s+Values.fmt(" %02X",sum&255);
+ }
+ static Wire box(int count,String payload)throws Exception{
+  Wire w=new Wire(1,12,13,5);w.box=true;
+  w.inject.put("0101",Wire.frame(1,16,(long)count<<24)+">");
+  w.inject.put("03",payload+">");return w;
+ }
+ static void testBox()throws Exception{
+  String first=dtc(16,0x0750,0x0301,0x0710);
+  String second=dtc(16,0x1760,0,0);
+  String zero=dtc(16,0,0,0);
+  Wire mixed=box(4,first+"\r\n"+second);mixed.run("ATPC",true);
+  check(mixed.sent.equals(Arrays.asList("ATI ATRV ATRV ATRV ATZ ATE0 ATL0 ATH1 ATS1 ATM0 ATTP3 ATDPN ATRV 0100 ATSW00 ATDPN ATRV 010C ATRV 010D ATRV 0101 ATRV 03 ATPC".split(" "))));
+  check(mixed.events.stream().anyMatch(x->x.contains("АКПП • P0750")));
+  check(mixed.events.stream().anyMatch(x->x.contains("Прочий код • P0301")));
+  check(mixed.events.stream().anyMatch(x->x.contains("P1760")));
+  box(0,zero).run("ATPC",true);
+  box(1,zero).run("03",false);
+  box(0,second).run("03",false);
+  for(String raw:new String[]{"NO DATA","?",first.substring(0,first.length()-3),"43 00 00 00 00 00 00",dtc(24,0x0750,0,0),dtc(16,0,0x0750,0),second+"\r"+second,second.replace("43 ","41 "),second.substring(0,second.length()-2)+"FF"}){
+   Wire invalid=box(1,raw);invalid.run("03",false);
+   check(invalid.events.stream().noneMatch(x->x.contains("Сводка")));
+  }
+  Wire moving=box(1,second);moving.inject.put("010D",Wire.frame(13,16,5)+">");moving.run("010D",false);
+  check(Transmission.guide.size()+Transmission.related.size()==16);
+  System.out.println("Transmission Mode 03, source, empty response, count and mixed frame tests passed");
+ }
  public static void main(String[] args)throws Exception{
+  testBox();
   Wire full=new Wire();
   for(int p=1;p<96;p++)full.advertised.add(p);
   full.run("ATPC",true);
