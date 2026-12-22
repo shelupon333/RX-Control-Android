@@ -21,7 +21,38 @@ final class Stationary {
  private final Consumer<String> log;
  private final Probe.Pause gap;
  private Live live;
- private int low=Integer.MAX_VALUE,high=0;
+ private final Power power=new Power();
+ static final class Power {
+  int low=Integer.MAX_VALUE,high=0,last=-1,previous=-1;
+  static String volts(int v){return Values.fmt("%d,%02d В",v/100,v%100);}
+  void add(int v){
+   previous=last;last=v;low=Math.min(low,v);high=Math.max(high,v);
+  }
+  String reason(int min,int max){
+   if(last<min)return "ELM • "+volts(last)+" ниже "+volts(min);
+   if(last>max)return "ELM • "+volts(last)+" выше "+volts(max);
+   if(high-low<Probe.SPAN)return "";
+   return "Разброс за сеанс "+volts(high-low)+" (порог "+volts(Probe.SPAN)+"). "+
+    (Math.abs(last-previous)>=Probe.SPAN?"Порог достигнут и за один шаг":"Последний шаг "+volts(Math.abs(last-previous)));
+  }
+  String display(){
+   if(last<0)return "";
+   return "ELM • "+volts(last)+" • разброс "+volts(high-low)+"\nМин. "+volts(low)+" • макс. "+volts(high)+"\n";
+  }
+  void accept(String line){
+   String tag="Питание по ELM • ";
+   int pos=line.indexOf(tag);
+   if(pos<0)return;
+   String raw=line.substring(pos+tag.length());
+   if(raw.matches("[0-9]{1,2}[.][0-9]{1,2}V"))add(parse(raw));
+  }
+  static int parse(String raw){return new java.math.BigDecimal(raw.substring(0,raw.length()-1)).movePointRight(2).intValueExact();}
+  static Power from(String report){
+   Power p=new Power();
+   for(String line:report.split("\n"))p.accept(line);
+   return p;
+  }
+ }
  private Stationary(InputStream in,OutputStream out,Probe.Guard guard,Consumer<String> log,Probe.Pause gap){
   this.in=in;this.out=out;this.guard=guard;this.log=log;this.gap=gap;
  }
@@ -133,11 +164,12 @@ final class Stationary {
  private void voltage()throws IOException{
   String raw=exchange(Cmd.ATRV);
   if(!raw.matches("[0-9]{1,2}\\.[0-9]{1,2}V"))throw new Probe.Stop("Недостоверный формат ATRV");
-  int value=new java.math.BigDecimal(raw.substring(0,raw.length()-1)).movePointRight(2).intValueExact();
-  low=Math.min(low,value);high=Math.max(high,value);
+  int value=Power.parse(raw);
+  power.add(value);
   log.accept("Питание по ELM • "+raw);
   int min=live==null?Probe.LOW:1320,max=live==null?Probe.HIGH:1500;
-  if(value<min||value>max||high-low>=Probe.SPAN)throw new Probe.Stop("Показания питания вне лимитов теста");
+  String reason=power.reason(min,max);
+  if(!reason.isEmpty())throw new Probe.Stop(reason);
  }
  private long frame(int pid)throws IOException{
   int n=Values.width(pid);

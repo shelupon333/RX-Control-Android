@@ -14,17 +14,19 @@ public final class Pilot extends Main {
  private RadioButton live;
  private Spinner group;
  private Live.Panel panel;
+ private Stationary.Power meter=new Stationary.Power();
  private Button html,csv,guide;
  private int controls;
  private boolean saving;
  private final Runnable tick=new Runnable(){
   public void run(){
    if(active==null||panel==null)return;
-   status.setText(panel.show(android.os.SystemClock.elapsedRealtime()-active.started));
+   status.setText(meter.display()+panel.show(android.os.SystemClock.elapsedRealtime()-active.started));
    ui.postDelayed(this,500);
   }
  };
  @Override void record(String msg){
+  meter.accept(msg);
   if(panel!=null)panel.accept(msg);
   super.record(msg);
  }
@@ -75,7 +77,7 @@ public final class Pilot extends Main {
  }
 
  @Override void header(){
-  label("RX CONTROL   /   0.9.0   •   ТЕСТ",15,CYAN);
+  label("RX CONTROL   /   0.9.1   •   ТЕСТ",15,CYAN);
   label("RX 300 AWD  ·  1999  ·  Канада",19,WHITE);
   RadioGroup modes=new RadioGroup(this);
 
@@ -127,6 +129,7 @@ public final class Pilot extends Main {
   transmission=box.isChecked();
   runGroup=live.isChecked()?(Live)group.getSelectedItem():null;
   if(live.isChecked()&&runGroup==null){toast("Выберите группу");return;}
+  meter=new Stationary.Power();
   if(runGroup!=null)panel=new Live.Panel();
   live.setEnabled(false);group.setEnabled(false);
   engine.setEnabled(false);box.setEnabled(false);
@@ -156,7 +159,7 @@ public final class Pilot extends Main {
   CheckBox consent=new CheckBox(this);
   consent.setText("Подтверждаю автомобиль, адаптер и условия проверки");
   AlertDialog d=new AlertDialog.Builder(this).setTitle((live.isChecked()?"Монитор • ":box.isChecked()?"Коды АКПП • ":"Двигатель • ")+name)
-    .setMessage(live.isChecked()?"RX 300 AWD 1999, Канада, 1MZ-FE. Только на открытом воздухе, машина стоит, P и стояночный тормоз. Двигатель уже работает на холостом ходу. Закройте ScanMaster. Не начинайте движение. Лимиты теста 13,2–15,0 В, разброс менее 0,30 В. Отмена при сомнениях в питании или адаптере.":"Только RX 300 AWD 1999, Канада, 1MZ-FE. Машина стоит, селектор P, стояночный тормоз включён. Зажигание ON, мотор выключен, зарядка отключена. Закройте ScanMaster. Не запускайте мотор во время опроса.\n\nПриложение не отключает питание адаптера. При сомнениях в его исправности отмените проверку.")
+    .setMessage(live.isChecked()?"RX 300 AWD 1999, Канада, 1MZ-FE. Только на открытом воздухе, машина стоит, P и стояночный тормоз. Двигатель уже работает на холостом ходу. Закройте ScanMaster. Не начинайте движение. Лимиты теста 13,2–15,0 В, разброс менее 0,30 В. Отмена при сомнениях в питании или адаптере.":"Только RX 300 AWD 1999, Канада, 1MZ-FE. Машина стоит, селектор P, стояночный тормоз включён. Зажигание ON, мотор выключен, зарядка отключена. Закройте ScanMaster. Не запускайте мотор во время опроса. Лимиты теста 12,0–13,5 В, разброс менее 0,30 В.\n\nПриложение не отключает питание адаптера. При сомнениях в его исправности отмените проверку.")
     .setView(consent).setNegativeButton("Отмена",null)
     .setPositiveButton("Читать ЭБУ",(dialog,w)->{if(consent.isChecked())start(device);}).create();
   d.show();
@@ -165,10 +168,10 @@ public final class Pilot extends Main {
   consent.setOnCheckedChangeListener((v,checked)->launch.setEnabled(checked));
  }
  @Override String progress(String report){
-  if(panel!=null&&active!=null)return panel.show(android.os.SystemClock.elapsedRealtime()-active.started);
+  if(panel!=null&&active!=null)return meter.display()+panel.show(android.os.SystemClock.elapsedRealtime()-active.started);
   int i=report.length();
   for(int n=0;n<4&&i>0;n++)i=report.lastIndexOf('\n',i-1);
-  return "Идёт проверка • не запускайте мотор\n"+report.substring(i+1);
+  return meter.display()+"Идёт проверка • не запускайте мотор\n"+report.substring(i+1);
  }
  @Override String summary(String report){
   if(!report.startsWith("ЭБУ"))return report;
@@ -184,12 +187,12 @@ public final class Pilot extends Main {
    if(row.contains(" • TX • "))sent=row.substring(row.lastIndexOf(" • ")+3);
   }
   for(String entry:latest.values())values.append("\n").append(entry);
-  return report.substring(0,report.indexOf('\n'))+"\n"+last+
+  return report.substring(0,report.indexOf('\n'))+"\n"+Stationary.Power.from(report).display()+last+
    (sent.isEmpty()?"":"\nПоследний запрос • "+sent)+codes+"\n\nПоследние значения • замеров "+n+values+
    "\n\nПодробности и исходные ответы в TXT.";
  }
  @Override void beginRun(){
-  history.beginReport(runGroup!=null?"ЭБУ • монитор • "+runGroup:transmission?"ЭБУ • АКПП • OBD-II":"ЭБУ • двигатель",Build.VERSION.SDK_INT,"RX Control 0.9.0",
+  history.beginReport(runGroup!=null?"ЭБУ • монитор • "+runGroup:transmission?"ЭБУ • АКПП • OBD-II":"ЭБУ • двигатель",Build.VERSION.SDK_INT,"RX Control 0.9.1",
     "1MZ-FE AWD • со слов владельца. ISO 9141-2 • "+(runGroup!=null?"Mode 01 • холостой ход, стоянка.":transmission?"Mode 01 и 03. Только сохранённые коды.":"Mode 01. Данные без нагрузки."));
  }
  @Override String runTest(InputStream in,OutputStream out,Probe.Guard guard,Consumer<String> log)throws IOException,InterruptedException{

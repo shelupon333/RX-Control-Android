@@ -11,6 +11,7 @@ public class StationaryTest {
   final Map<String,String> inject=new HashMap<>();
   final Set<Integer> advertised=new TreeSet<>();
   final Probe.Guard guard=new Probe.Guard(()->closed=true,Stationary.LIMIT);
+  String failure="";
   boolean closed,abort,box;
   Live live;
   ByteArrayInputStream current=new ByteArrayInputStream(new byte[0]);
@@ -59,7 +60,7 @@ public class StationaryTest {
     if(live!=null)events.add(Stationary.monitor(this,writer,guard,events::add,()->{},live));
     else events.add(Stationary.run(this,writer,guard,events::add,()->{if(abort&&sent.contains("0100"))guard.abort("STOP");},box));
     ok=true;
-   }catch(IOException expected){}
+   }catch(IOException expected){failure=expected.getMessage();}
    if(!closed||ok!=success||!sent.get(sent.size()-1).equals(last))throw new AssertionError(sent+" "+events);
   }
  }
@@ -98,6 +99,22 @@ public class StationaryTest {
  }
  public static void main(String[] args)throws Exception{
   testBox();
+  Wire drift=new Wire(1,12,13,5){
+   int next;
+   String[] readings={"12.4","12.3","12.3","12.3","12.2","12.2","12.2","12.1"};
+   String answer(String q){return q.equals("ATRV")?readings[next++]+"V>":super.answer(q);}
+  };
+  drift.run("ATRV",false);
+  check(drift.failure.contains("Разброс за сеанс 0,30 В")&&drift.failure.contains("шаг 0,10 В"));
+  check(drift.sent.contains("0101")&&!drift.sent.contains("0105"));
+  Stationary.Power meter=Stationary.Power.from(String.join("\n",drift.events));
+  check(meter.last==1210&&meter.low==1210&&meter.high==1240&&meter.display().contains("12,10 В"));
+  meter=new Stationary.Power();meter.add(1200);meter.add(1229);
+  check(meter.reason(1200,1350).isEmpty());
+  meter.add(1259);check(meter.reason(1200,1350).contains("за один шаг"));
+  meter.add(1199);check(meter.reason(1200,1350).contains("ниже"));
+  meter.add(1351);check(meter.reason(1200,1350).contains("выше"));
+  System.out.println("Power drift, step, range and display passed");
   Wire full=new Wire();
   for(int p=1;p<96;p++)full.advertised.add(p);
   full.run("ATPC",true);
