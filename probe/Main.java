@@ -28,13 +28,14 @@ public class Main extends Activity {
   persist();
   status.setText(progress(history.current()));
  }
+ AlertDialog.Builder addFormats(AlertDialog.Builder b,String snapshot){return b;}
  void showArchive(){
   if(active!=null)return;
   if(history.count()==0){toast("Сохранённых тестов пока нет");return;}
   new AlertDialog.Builder(this).setTitle("История • "+history.count()+" из 10")
    .setItems(history.titles(),(dialog,index)->{
     String snapshot=history.get(index);
-    new AlertDialog.Builder(this).setTitle("Отчёт").setMessage(snapshot)
+    addFormats(new AlertDialog.Builder(this).setTitle("Отчёт").setMessage(snapshot),snapshot)
      .setPositiveButton("Сохранить TXT",(d,w)->exportReport(snapshot))
      .setNegativeButton("Закрыть",null).show();
    }).setNeutralButton("Очистить",(a,b)->new AlertDialog.Builder(this)
@@ -193,9 +194,12 @@ public class Main extends Activity {
   else exportReport("RX Adapter Test "+History.VERSION+" • Android API "+Build.VERSION.SDK_INT+"\n"+text);
  }
  void exportReport(String text){
-  pending=text+"\n";
+  saveAs(text+"\n","text/plain","txt");
+ }
+ void saveAs(String text,String mime,String extension){
+  pending=text;
   try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-   .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"RX-Adapter-"+System.currentTimeMillis()+".txt"),2);}
+   .setType(mime).putExtra(Intent.EXTRA_TITLE,"RX-"+System.currentTimeMillis()+"."+extension),2);}
   catch(RuntimeException e){pending=null;toast("Нет приложения для сохранения файла");}
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
@@ -207,7 +211,7 @@ public class Main extends Activity {
   new Thread(()->{
    try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
     out.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-   }catch(Exception e){ui.post(()->toast("Ошибка записи TXT"));return;}
+   }catch(Exception e){ui.post(()->toast("Ошибка записи файла"));return;}
    ui.post(()->toast("Отчёт сохранён"));
   }).start();
  }

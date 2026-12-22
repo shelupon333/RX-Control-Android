@@ -20,6 +20,7 @@ final class Stationary {
  private final Probe.Guard guard;
  private final Consumer<String> log;
  private final Probe.Pause gap;
+ private Live live;
  private int low=Integer.MAX_VALUE,high=0;
  private Stationary(InputStream in,OutputStream out,Probe.Guard guard,Consumer<String> log,Probe.Pause gap){
   this.in=in;this.out=out;this.guard=guard;this.log=log;this.gap=gap;
@@ -30,6 +31,13 @@ final class Stationary {
  static String run(InputStream in,OutputStream out,Probe.Guard guard,Consumer<String> log,Probe.Pause gap,boolean transmission)throws IOException,InterruptedException{
   try{return new Stationary(in,out,guard,log,gap).read(transmission);}
   finally{guard.close();}
+ }
+ static String monitor(InputStream in,OutputStream out,Probe.Guard guard,Consumer<String> log,Probe.Pause gap,Live profile)throws IOException,InterruptedException{
+  try{
+   Stationary session=new Stationary(in,out,guard,log,gap);
+   session.live=java.util.Objects.requireNonNull(profile);
+   return session.read(false);
+  }finally{guard.close();}
  }
  private String read(boolean transmission)throws IOException,InterruptedException{
   String id=exchange(Cmd.ATI);
@@ -46,6 +54,7 @@ final class Stationary {
   protocol();
   if(masks[0]==0)throw new Probe.Stop("Пустая маска");
   log.accept("ISO 9141-2 • получен ответ 0100");
+  if(live!=null)return stream(masks[0]);
   if(transmission)return readTransmission(masks[0]);
   for(int page=1;page<3&&(masks[page-1]&1)!=0;page++){
    pause();voltage();masks[page]=frame(page*32);
@@ -72,6 +81,25 @@ final class Stationary {
   ok(Cmd.ATPC);
   guard.check();
   return "Получено параметров • "+count+". Сеанс закрыт.";
+ }
+ private String stream(long mask)throws IOException,InterruptedException{
+  java.util.List<Integer> ids=live.schedule(mask);
+  StringBuilder plan=new StringBuilder("Группа • "+live+" • каналы");
+  for(int pid:ids)plan.append(Values.fmt(" %02X",pid));
+  log.accept(plan.toString());
+  long start=System.nanoTime();
+  int count=0;
+  while(count<72&&System.nanoTime()-start<85000000000L){
+   int pid=ids.get(count%ids.size());
+   pause();voltage();
+   long v=frame(pid);
+   if(pid==13&&v!=0)throw new Probe.Stop("Обнаружено движение. Только на стоянке");
+   if(pid==12&&v==0)throw new Probe.Stop("Мотор остановлен");
+   log.accept(Values.fmt("PID %02X • ",pid)+Values.describe(pid,v));
+   count++;
+  }
+  ok(Cmd.ATPC);guard.check();
+  return "Запись завершена • замеров "+count;
  }
  private String readTransmission(long mask)throws IOException,InterruptedException{
   int expected=-1;
@@ -108,7 +136,8 @@ final class Stationary {
   int value=new java.math.BigDecimal(raw.substring(0,raw.length()-1)).movePointRight(2).intValueExact();
   low=Math.min(low,value);high=Math.max(high,value);
   log.accept("Питание по ELM • "+raw);
-  if(value<Probe.LOW||value>Probe.HIGH||high-low>=Probe.SPAN)throw new Probe.Stop("Показания питания вне лимитов теста");
+  int min=live==null?Probe.LOW:1320,max=live==null?Probe.HIGH:1500;
+  if(value<min||value>max||high-low>=Probe.SPAN)throw new Probe.Stop("Показания питания вне лимитов теста");
  }
  private long frame(int pid)throws IOException{
   int n=Values.width(pid);

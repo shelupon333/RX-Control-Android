@@ -12,6 +12,7 @@ public class StationaryTest {
   final Set<Integer> advertised=new TreeSet<>();
   final Probe.Guard guard=new Probe.Guard(()->closed=true,Stationary.LIMIT);
   boolean closed,abort,box;
+  Live live;
   ByteArrayInputStream current=new ByteArrayInputStream(new byte[0]);
   public int available(){return current.available();}
   public int read(){return current.read();}
@@ -46,7 +47,7 @@ public class StationaryTest {
     q=q.substring(0,q.length()-1);
     if(q.startsWith("01")){
      check(sent.get(sent.size()-1).equals("ATRV"));
-     check(!sent.contains(q));
+     if(live==null)check(!sent.contains(q));
     }
     sent.add(q);
     current=new ByteArrayInputStream(answer(q).getBytes(StandardCharsets.US_ASCII));
@@ -55,7 +56,8 @@ public class StationaryTest {
   void run(String last,boolean success)throws Exception{
    boolean ok=false;
    try{
-    events.add(Stationary.run(this,writer,guard,events::add,()->{if(abort&&sent.contains("0100"))guard.abort("STOP");},box));
+    if(live!=null)events.add(Stationary.monitor(this,writer,guard,events::add,()->{},live));
+    else events.add(Stationary.run(this,writer,guard,events::add,()->{if(abort&&sent.contains("0100"))guard.abort("STOP");},box));
     ok=true;
    }catch(IOException expected){}
    if(!closed||ok!=success||!sent.get(sent.size()-1).equals(last))throw new AssertionError(sent+" "+events);
